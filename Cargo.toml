@@ -1,7 +1,11 @@
+[workspace.package]
+version = "0.0.7"
+publish = false # WIP. set to true to release
+
 [package]
 name = "aiprog"
-version = "0.0.7"
-publish = false # WIP. Comment/Delete for release.
+version.workspace = true
+publish.workspace = true
 description = "AI program runtime and API set (from Function Calling to Program Running)"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -36,7 +40,7 @@ resolver = "3"
 
 [dependencies]
 # -- Macros
-aiprog-macros = { version = "0.0.5", path = "crates/aiprog-macros" }
+aiprog-macros = { path = "crates/aiprog-macros" }
 # -- Async
 tokio = { version = "1", features = ["full"] }
 # -- AI
