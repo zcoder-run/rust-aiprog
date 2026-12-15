@@ -421,6 +421,18 @@ fn test_render_type_one_of() {
 	assert!(result.contains("string | number"));
 }
 
+#[test]
+fn test_render_type_one_of_const_strings() {
+	let value = json!({
+		"oneOf": [
+			{"const": "auto"},
+			{"const": "http"},
+			{"const": "git"}
+		]
+	});
+	assert_eq!(render_value(&value), "\"auto\" | \"http\" | \"git\"");
+}
+
 // -- render_fn
 
 #[test]

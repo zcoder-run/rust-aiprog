@@ -40,6 +40,35 @@ For example, an application might expose:
 
 The AI does not need to reason over raw tool schemas. It writes a program against the APIs made available for the task.
 
+## Built-in grab module
+
+The combined built-in registry includes `aip.grab.fetch_local` and `aip.grab.fetch_web`. `GrabModule` can also be composed independently. Both handlers synchronize content into `dest_dir` and return the stable source identity, resource kind, per-file outcomes, and aggregate statistics.
+
+```lua
+local local_result = aip.grab.fetch_local({
+  path = "docs",
+  dest_dir = "out/docs",
+  include = "**/*.md",
+})
+
+local web_result = aip.grab.fetch_web({
+  url = "https://example.com/docs/index.html",
+  dest_dir = "out/site",
+  strategy = "http",
+  max_link_depth = 0,
+})
+```
+
+`fetch_local` accepts a file or directory. Its source is resolved under the filesystem read policy, and the destination is resolved under the write policy. `base_dir` applies to relative source and destination paths. An explicitly requested symbolic link is rejected; symbolic links encountered during directory traversal are skipped.
+
+`fetch_web` accepts an HTTP(S) URL or a supported Git locator. Its optional `base_dir` applies only to a relative destination path. `strategy` accepts `auto`, `http`, or `git`; `auto` may invoke the `git` executable. HTTP link discovery follows eligible links within the effective origin and base directory. Selecting the initial URL does not constrain redirects or Git transport. Hosts that cannot enforce outbound network and Git policy should omit `fetch_web` through registry selection.
+
+Both handlers accept flat shared options such as `include`, `exclude`, `max_files`, `max_size`, `timeout_ms`, `concurrency`, `prune`, `adopt_existing`, `html_slim`, and `html_to_md`. `include` and `exclude` each accept a string or an array of strings. Patterns match destination-relative paths after any HTML-to-Markdown path conversion.
+
+The result's `files` list is ordered by destination-relative path. Each entry reports its path, size, status, and optional conflict reason. Conflicts preserve the destination file and are returned as successful results. Statistics include added, updated, unchanged, adopted, retained, removed, conflicted files, and newly retrieved payload bytes.
+
+Invalid arguments, path-policy denials, and operational failures raise Lua errors. Path-policy errors use `[PATH_POLICY_DENIED]`; fetch failures use `[GRAB_FETCH_FAILED]` without exposing upstream diagnostics. Fetches inspect destination files and store state under the destination's `.grabr/` directory. Callers must serialize operations to the same resolved destination and avoid overlapping destination trees. `fetch_s3` is not registered.
+
 ## Positioning
 
 AIProg asks the AI to write a program using available capabilities.

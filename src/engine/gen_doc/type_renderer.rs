@@ -1,6 +1,7 @@
 use crate::schema_ref::SchemaRef;
 use schemars::Schema;
 use serde_json::Value;
+use std::collections::HashSet;
 
 // region:    --- Type Renderer
 
@@ -36,6 +37,9 @@ pub(crate) fn render_value(v: &Value) -> String {
 				let s = ref_val.as_str().unwrap_or("any");
 				let last = s.rsplit('/').next().unwrap_or("any");
 				return last.to_string();
+			}
+			if let Some(const_val) = map.get("const") {
+				return serde_json::to_string(const_val).unwrap_or_else(|_| "any".to_string());
 			}
 			if let Some(one_of) = map.get("oneOf") {
 				return render_union(one_of);
@@ -107,6 +111,42 @@ fn render_array(map: &serde_json::Map<String, Value>) -> String {
 	}
 }
 
+fn resolve_schema_refs(
+	value: &Value,
+	definitions: &serde_json::Map<String, Value>,
+	resolving: &mut HashSet<String>,
+) -> Value {
+	match value {
+		Value::Object(map) => {
+			if let Some(reference) = map.get("$ref").and_then(Value::as_str)
+				&& let Some(key) = reference.strip_prefix("#/$defs/")
+			{
+				let key = key.replace("~1", "/").replace("~0", "~");
+				if let Some(definition) = definitions.get(&key)
+					&& resolving.insert(key.clone())
+				{
+					let resolved = resolve_schema_refs(definition, definitions, resolving);
+					resolving.remove(&key);
+					return resolved;
+				}
+			}
+
+			Value::Object(
+				map.iter()
+					.map(|(key, value)| (key.clone(), resolve_schema_refs(value, definitions, resolving)))
+					.collect(),
+			)
+		}
+		Value::Array(items) => Value::Array(
+			items
+				.iter()
+				.map(|item| resolve_schema_refs(item, definitions, resolving))
+				.collect(),
+		),
+		_ => value.clone(),
+	}
+}
+
 /// Given a type expression like "number | null" or "null | string",
 /// remove the `null` alternative (and the separator) so that the
 /// optional marker (`?`) alone conveys optionality.
@@ -134,6 +174,7 @@ fn render_object_schema(map: &serde_json::Map<String, Value>) -> String {
 		Err(_) => return "{}".to_string(),
 	};
 	let schema_ref = SchemaRef::new(&schema);
+	let definitions = map.get("$defs").and_then(Value::as_object);
 
 	let mut props = schema_ref.properties();
 	if props.is_empty() {
@@ -157,7 +198,12 @@ fn render_object_schema(map: &serde_json::Map<String, Value>) -> String {
 		if let Some(default) = prop.default() {
 			out.push_str(&format!("  // default: {}\n", default));
 		}
-		let mut type_expr = render_value(prop.raw_value());
+		let mut type_expr = if let Some(definitions) = definitions {
+			let resolved_value = resolve_schema_refs(prop.raw_value(), definitions, &mut HashSet::new());
+			render_value(&resolved_value)
+		} else {
+			render_value(prop.raw_value())
+		};
 		let optional_marker = if prop.is_required() {
 			""
 		} else {

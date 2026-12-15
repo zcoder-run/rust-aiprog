@@ -81,9 +81,10 @@ pub fn aip_handler_attr(_attr: TokenStream, item: TokenStream) -> TokenStream {
 		}
 	};
 
+	let handler_visibility = &input.vis;
 	let struct_def = quote! {
 		#[allow(non_camel_case_types)]
-		struct #handler_struct_ident;
+		#handler_visibility struct #handler_struct_ident;
 	};
 
 	let impl_block = if is_async {
@@ -351,6 +352,21 @@ mod tests {
 		let result = aip_handler_attr(TokenStream::new(), input);
 		let output_str = result.to_string();
 		assert!(output_str.contains("handler function must have exactly two parameters"));
+	}
+
+	#[test]
+	fn test_generated_handler_matches_function_visibility() {
+		let input = quote! {
+			pub(crate) fn my_handler(
+				_call: ::aiprog::HandlerCallContext,
+				params: super::MyParams,
+			) -> ::aiprog::HandlerResult<super::MyOutput> {
+				unimplemented!()
+			}
+		};
+		let result = aip_handler_attr(TokenStream::new(), input);
+		let output_str = result.to_string();
+		assert!(output_str.contains("pub (crate) struct __AiprogHandler_my_handler"));
 	}
 }
 

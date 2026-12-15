@@ -3,6 +3,7 @@ use crate::{AipRegistry, AipRegistryBuilder, NativeFunctionSet};
 // region:    --- Modules
 
 mod aip_file;
+mod aip_grab;
 mod aip_html;
 mod aip_json;
 pub mod aip_md;
@@ -13,6 +14,7 @@ mod aip_web;
 
 pub use aip_file::FileModule;
 pub use aip_file::file_types::{AbsolutePathPolicy, DirContext, DirPolicyError, PathPolicy, ResolvedDirPath};
+pub use aip_grab::GrabModule;
 
 pub use aip_html::HtmlModule;
 pub use aip_json::JsonModule;
@@ -40,6 +42,7 @@ pub fn init_registry() -> crate::Result<AipRegistry> {
 		.add_module(MdModule)?
 		.add_module(TextModule)?
 		.add_module(TimeModule)?
+		.add_module(GrabModule)?
 		.build())
 }
 
