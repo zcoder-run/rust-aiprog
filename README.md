@@ -52,10 +52,9 @@ local local_result = aip.grab.fetch_local({
 })
 
 local web_result = aip.grab.fetch_web({
-  url = "https://example.com/docs/index.html",
-  dest_dir = "out/site",
-  strategy = "http",
-  max_link_depth = 0,
+  url = "https://docs.rs/gpui-component/1.0.0/gpui_component/",
+  dest_dir = ".out/gpui_component/",
+  html_to_md = true
 })
 ```
 
