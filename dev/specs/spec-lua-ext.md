@@ -61,6 +61,16 @@ Fail-loud variants of the `x_get_*` accessors, returning `crate::Result<Option<T
 
 Use these in params parsing (e.g. `AipFromLua` impls) where a wrong-typed field must produce an actionable error instead of being read as absent. Use the `Option`-returning `x_get_*` methods when absence and wrong type can be treated the same.
 
+### Strict and custom field extractors
+
+These `LuaExt` methods treat both `nil` and `Value::NULL` as absent, returning `Ok(None)`. The original `x_try_get_*` accessors retain their existing nil-only absence behavior.
+
+- `x_try_get_with(key, expected, extract)` runs a custom extractor on a present field. The extractor returns `Ok(Some(value))` on success, `Ok(None)` to produce the standard field type error, or `Err` for a specific validation failure.
+
+- `x_try_get_utf8_string(key)` requires a Lua string with valid UTF-8, unlike the lossy `x_try_get_string`.
+
+- `x_try_get_u64(key)` accepts only nonnegative Lua integers. It does not round or coerce floats. Apply destination type limits or stricter bounds in the caller.
+
 ### Direct value accessors
 
 - `x_as_lua_str(&self) → Option<BorrowedStr>`: borrows the value as a Lua string.

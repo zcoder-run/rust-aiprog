@@ -3,7 +3,7 @@ use super::fetch_types::{
 };
 use crate::modules::{DirContext, DirPolicyError};
 use crate::registry::{HandlerError, HandlerResult};
-use crate::{AipFromLua, AipParams, HandlerCallContext};
+use crate::{AipFromLua, AipParams, HandlerCallContext, LuaExt};
 use aiprog_macros::aip_handler;
 use mlua::{Lua, Value};
 use schemars::JsonSchema;
@@ -30,7 +30,7 @@ impl AipFromLua for AipGrabFetchLocalParams {
 		Ok(Self {
 			path: required_string(table, "path")?,
 			dest_dir: required_string(table, "dest_dir")?,
-			base_dir: super::fetch_types::optional_string(table, "base_dir")?,
+			base_dir: table.x_try_get_utf8_string("base_dir")?,
 			options: AipGrabFetchOptions::parse(table)?,
 		})
 	}

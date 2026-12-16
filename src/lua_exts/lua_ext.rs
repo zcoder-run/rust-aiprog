@@ -48,6 +48,54 @@ pub trait LuaExt {
 	///
 	/// The returned values are owned (cloned), so they can outlive the original Lua value.
 	fn x_as_list(&self) -> Option<Vec<Value>>;
+
+	/// Read a field with a custom extractor, treating `nil` and `Value::NULL` as absent.
+	/// Return `Ok(None)` from `extract` to report a type mismatch, or `Err` for a specific validation failure.
+	fn x_try_get_with<T>(
+		&self,
+		key: &str,
+		expected: &str,
+		extract: impl FnOnce(&Value) -> Result<Option<T>>,
+	) -> Result<Option<T>>
+	where
+		Self: Sized,
+	{
+		let Some(value) = self.x_try_get_value(key)?.filter(|value| !value.x_is_null()) else {
+			return Ok(None);
+		};
+		let extracted = extract(&value)?.ok_or_else(|| type_mismatch_err(key, expected, &value))?;
+		Ok(Some(extracted))
+	}
+
+	/// Read a valid UTF-8 Lua string, treating `nil` and `Value::NULL` as absent.
+	fn x_try_get_utf8_string(&self, key: &str) -> Result<Option<String>>
+	where
+		Self: Sized,
+	{
+		self.x_try_get_with(key, "string", |value| {
+			if !matches!(value, Value::String(_)) {
+				return Ok(None);
+			}
+			let text = value
+				.x_as_lua_str()
+				.ok_or_else(|| Error::custom(format!("Property '{key}' must contain valid UTF-8")))?;
+			Ok(Some(text.to_string()))
+		})
+	}
+
+	/// Read a nonnegative Lua integer without coercing or rounding floats.
+	/// Both `nil` and `Value::NULL` are treated as absent.
+	fn x_try_get_u64(&self, key: &str) -> Result<Option<u64>>
+	where
+		Self: Sized,
+	{
+		self.x_try_get_with(key, "nonnegative integer", |value| {
+			Ok(match value {
+				Value::Integer(number) => u64::try_from(*number).ok(),
+				_ => None,
+			})
+		})
+	}
 }
 
 impl LuaExt for Value {
@@ -245,12 +293,9 @@ fn try_get_typed<T>(
 	expected: &str,
 	extract: impl Fn(&Value) -> Option<T>,
 ) -> Result<Option<T>> {
-	let val = table
-		.get::<Value>(key)
-		.map_err(|err| Error::cc(format!("Fail to get property '{key}'"), err))?;
-	if val.is_nil() {
+	let Some(val) = table.x_try_get_value(key)? else {
 		return Ok(None);
-	}
+	};
 	match extract(&val) {
 		Some(v) => Ok(Some(v)),
 		None => Err(type_mismatch_err(key, expected, &val)),
@@ -292,3 +337,34 @@ fn value_preview(val: &Value) -> String {
 }
 
 // endregion: --- Try Get Support
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn strict_getters_treat_null_as_absent_without_changing_legacy_getters() -> Result<()> {
+		let lua = mlua::Lua::new();
+		let table = lua.create_table()?;
+		table.set("null", Value::NULL)?;
+		table.set("integer", Value::Integer(i64::MAX))?;
+		table.set("negative", Value::Integer(-1))?;
+		table.set("fraction", Value::Number(1.5))?;
+		table.set("text", "valid")?;
+		table.set("invalid_utf8", lua.create_string([0xff_u8])?)?;
+
+		assert_eq!(table.x_try_get_u64("missing")?, None);
+		assert_eq!(table.x_try_get_u64("null")?, None);
+		assert_eq!(table.x_try_get_utf8_string("null")?, None);
+		assert!(table.x_try_get_i64("null").is_err());
+		assert_eq!(table.x_try_get_i64("fraction")?, Some(2));
+		assert_eq!(table.x_try_get_utf8_string("text")?.as_deref(), Some("valid"));
+		assert!(table.x_try_get_utf8_string("invalid_utf8").is_err());
+		assert!(table.x_try_get_u64("negative").is_err());
+		assert!(table.x_try_get_u64("fraction").is_err());
+		assert_eq!(Value::Table(table).x_try_get_u64("integer")?, Some(i64::MAX as u64));
+		assert!(Value::Nil.x_try_get_u64("integer").is_err());
+
+		Ok(())
+	}
+}

@@ -1,7 +1,7 @@
 use super::fetch_types::{AipGrabFetchOptions, AipGrabFetchOutput, params_table, required_string};
 use crate::modules::{DirContext, DirPolicyError};
 use crate::registry::{HandlerError, HandlerResult};
-use crate::{AipFromLua, AipParams, HandlerCallContext};
+use crate::{AipFromLua, AipParams, HandlerCallContext, LuaExt};
 use aiprog_macros::aip_handler;
 use mlua::{Lua, Value};
 use schemars::JsonSchema;
@@ -53,7 +53,7 @@ pub struct AipGrabFetchWebParams {
 impl AipFromLua for AipGrabFetchWebParams {
 	fn from_lua(_lua: &Lua, value: Value) -> crate::Result<Self> {
 		let table = params_table(&value)?;
-		let strategy = match super::fetch_types::optional_string(table, "strategy")?.as_deref() {
+		let strategy = match table.x_try_get_utf8_string("strategy")?.as_deref() {
 			None => None,
 			Some("auto") => Some(AipGrabWebStrategy::Auto),
 			Some("http") => Some(AipGrabWebStrategy::Http),
@@ -68,7 +68,7 @@ impl AipFromLua for AipGrabFetchWebParams {
 		Ok(Self {
 			url: required_string(table, "url")?,
 			dest_dir: required_string(table, "dest_dir")?,
-			base_dir: super::fetch_types::optional_string(table, "base_dir")?,
+			base_dir: table.x_try_get_utf8_string("base_dir")?,
 			strategy,
 			max_link_depth: super::fetch_types::optional_usize(table, "max_link_depth", 0)?,
 			throttle_ms: super::fetch_types::optional_nonnegative_i32(table, "throttle_ms")?,

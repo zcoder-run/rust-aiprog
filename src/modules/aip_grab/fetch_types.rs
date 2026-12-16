@@ -51,17 +51,18 @@ pub struct AipGrabFetchOptions {
 
 impl AipGrabFetchOptions {
 	pub(crate) fn parse(table: &Table) -> crate::Result<Self> {
+		let read_bool = |key: &str| table.x_try_get_with(key, "boolean", |value| Ok(value.x_as_bool()));
 		Ok(Self {
 			include: optional_patterns(table, "include")?,
 			exclude: optional_patterns(table, "exclude")?,
 			max_files: optional_usize(table, "max_files", 0)?,
-			max_size: optional_u64(table, "max_size")?,
+			max_size: table.x_try_get_u64("max_size")?,
 			timeout_ms: optional_positive_u64(table, "timeout_ms")?,
 			concurrency: optional_usize(table, "concurrency", 1)?,
-			prune: optional_bool(table, "prune")?,
-			adopt_existing: optional_bool(table, "adopt_existing")?,
-			html_slim: optional_bool(table, "html_slim")?,
-			html_to_md: optional_bool(table, "html_to_md")?,
+			prune: read_bool("prune")?,
+			adopt_existing: read_bool("adopt_existing")?,
+			html_slim: read_bool("html_slim")?,
+			html_to_md: read_bool("html_to_md")?,
 		})
 	}
 
@@ -279,27 +280,16 @@ pub(crate) fn params_table(value: &Value) -> crate::Result<&Table> {
 }
 
 pub(crate) fn required_string(table: &Table, key: &str) -> crate::Result<String> {
-	optional_string(table, key)?
+	table
+		.x_try_get_utf8_string(key)?
 		.ok_or_else(|| crate::Error::custom(format!("Missing required property '{key}' of type 'string'")))
 }
 
-pub(crate) fn optional_string(table: &Table, key: &str) -> crate::Result<Option<String>> {
-	let Some(value) = optional_value(table, key)? else {
-		return Ok(None);
-	};
-
-	value
-		.x_as_lua_str()
-		.map(|value| Some(value.to_string()))
-		.ok_or_else(|| type_mismatch_error(key, "string", &value))
-}
-
 pub(crate) fn optional_usize(table: &Table, key: &str, minimum: usize) -> crate::Result<Option<usize>> {
-	let Some(value) = optional_nonnegative_integer(table, key)? else {
+	let Some(value) = table.x_try_get_u64(key)? else {
 		return Ok(None);
 	};
-	let value = usize::try_from(value)
-		.map_err(|_| crate::Error::custom(format!("Property '{key}' is too large")))?;
+	let value = usize::try_from(value).map_err(|_| crate::Error::custom(format!("Property '{key}' is too large")))?;
 	if value < minimum {
 		return Err(crate::Error::custom(format!(
 			"Property '{key}' must be greater than or equal to {minimum}"
@@ -309,7 +299,7 @@ pub(crate) fn optional_usize(table: &Table, key: &str, minimum: usize) -> crate:
 }
 
 pub(crate) fn optional_nonnegative_i32(table: &Table, key: &str) -> crate::Result<Option<i32>> {
-	let Some(value) = optional_nonnegative_integer(table, key)? else {
+	let Some(value) = table.x_try_get_u64(key)? else {
 		return Ok(None);
 	};
 	i32::try_from(value)
@@ -317,104 +307,80 @@ pub(crate) fn optional_nonnegative_i32(table: &Table, key: &str) -> crate::Resul
 		.map_err(|_| crate::Error::custom(format!("Property '{key}' is too large")))
 }
 
-fn optional_u64(table: &Table, key: &str) -> crate::Result<Option<u64>> {
-	optional_nonnegative_integer(table, key)?
-		.map(|value| u64::try_from(value).map_err(|_| crate::Error::custom(format!("Property '{key}' is too large"))))
-		.transpose()
-}
-
 fn optional_positive_u64(table: &Table, key: &str) -> crate::Result<Option<u64>> {
-	let value = optional_u64(table, key)?;
+	let value = table.x_try_get_u64(key)?;
 	if value == Some(0) {
-		return Err(crate::Error::custom(format!("Property '{key}' must be greater than zero")));
+		return Err(crate::Error::custom(format!(
+			"Property '{key}' must be greater than zero"
+		)));
 	}
 	Ok(value)
 }
 
-fn optional_nonnegative_integer(table: &Table, key: &str) -> crate::Result<Option<i64>> {
-	let Some(value) = optional_value(table, key)? else {
-		return Ok(None);
-	};
-
-	match value {
-		Value::Integer(value) if value >= 0 => Ok(Some(value)),
-		_ => Err(crate::Error::custom(format!(
-			"Property '{key}' expected to be a nonnegative integer, but was of type '{}'",
-			value.type_name()
-		))),
-	}
-}
-
-fn optional_bool(table: &Table, key: &str) -> crate::Result<Option<bool>> {
-	let Some(value) = optional_value(table, key)? else {
-		return Ok(None);
-	};
-
-	value
-		.as_boolean()
-		.map(Some)
-		.ok_or_else(|| type_mismatch_error(key, "boolean", &value))
-}
-
 fn optional_patterns(table: &Table, key: &str) -> crate::Result<Option<AipGrabPatterns>> {
-	let Some(value) = optional_value(table, key)? else {
-		return Ok(None);
-	};
+	table.x_try_get_with(key, "string or string[]", |value| {
+		if let Some(pattern) = value.x_as_lua_str() {
+			return Ok(Some(AipGrabPatterns::Single(pattern.to_string())));
+		}
 
-	if let Some(pattern) = value.x_as_lua_str() {
-		return Ok(Some(AipGrabPatterns::Single(pattern.to_string())));
-	}
+		let Some(patterns) = value.as_table() else {
+			return Ok(None);
+		};
 
-	let Some(patterns) = value.as_table() else {
-		return Err(type_mismatch_error(key, "string or string[]", &value));
-	};
+		let mut values = Vec::new();
+		for pattern in patterns.clone().sequence_values::<Value>() {
+			let pattern = pattern?;
+			let pattern = pattern.x_as_lua_str().ok_or_else(|| {
+				crate::Error::custom(format!(
+					"Property '{key}' entries expected to be strings, but got type '{}'",
+					pattern.type_name()
+				))
+			})?;
+			values.push(pattern.to_string());
+		}
 
-	let mut values = Vec::new();
-	for pattern in patterns.clone().sequence_values::<Value>() {
-		let pattern = pattern?;
-		let pattern = pattern.x_as_lua_str().ok_or_else(|| {
-			crate::Error::custom(format!(
-				"Property '{key}' entries expected to be strings, but got type '{}'",
-				pattern.type_name()
-			))
-		})?;
-		values.push(pattern.to_string());
-	}
+		let mut pair_count = 0;
+		for pair in patterns.clone().pairs::<Value, Value>() {
+			let _ = pair?;
+			pair_count += 1;
+		}
+		if pair_count != values.len() {
+			return Err(crate::Error::custom(format!(
+				"Property '{key}' expected to be a contiguous array of strings"
+			)));
+		}
 
-	let mut pair_count = 0;
-	for pair in patterns.clone().pairs::<Value, Value>() {
-		let _ = pair?;
-		pair_count += 1;
-	}
-	if pair_count != values.len() {
-		return Err(crate::Error::custom(format!(
-			"Property '{key}' expected to be a contiguous array of strings"
-		)));
-	}
-
-	Ok(Some(AipGrabPatterns::Multiple(values)))
-}
-
-fn optional_value(table: &Table, key: &str) -> crate::Result<Option<Value>> {
-	let value = table.get::<Value>(key)?;
-	if value.is_nil() || value.x_is_null() {
-		Ok(None)
-	} else {
-		Ok(Some(value))
-	}
-}
-
-fn type_mismatch_error(key: &str, expected: &str, value: &Value) -> crate::Error {
-	crate::Error::custom(format!(
-		"Property '{key}' expected to be of type '{expected}', but was of type '{}'",
-		value.type_name()
-	))
+		Ok(Some(AipGrabPatterns::Multiple(values)))
+	})
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use mlua::Lua;
+
+	#[test]
+	fn treats_null_options_as_absent_and_rejects_sparse_patterns() -> crate::Result<()> {
+		let lua = Lua::new();
+		let table = lua.create_table()?;
+		table.set("include", Value::NULL)?;
+		table.set("max_size", Value::NULL)?;
+		table.set("prune", Value::NULL)?;
+		let options = AipGrabFetchOptions::parse(&table)?;
+		assert_eq!(options.include, None);
+		assert_eq!(options.max_size, None);
+		assert_eq!(options.prune, None);
+
+		let sparse = lua
+			.load("return { include = { [1] = 'one', [3] = 'three' } }")
+			.eval::<Value>()?;
+		let error = AipGrabFetchOptions::parse(params_table(&sparse)?)
+			.err()
+			.ok_or_else(|| crate::Error::custom("Expected sparse patterns to be rejected"))?;
+		assert!(error.to_string().contains("contiguous array of strings"));
+
+		Ok(())
+	}
 
 	#[test]
 	fn parses_flat_options_and_preserves_explicit_false() -> crate::Result<()> {
