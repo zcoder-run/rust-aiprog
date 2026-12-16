@@ -1,6 +1,4 @@
-use super::fetch_types::{
-	AipGrabFetchOptions, AipGrabFetchOutput, params_table, required_string,
-};
+use super::fetch_types::{AipGrabFetchOptions, AipGrabFetchOutput, params_table, required_string};
 use crate::modules::{DirContext, DirPolicyError};
 use crate::registry::{HandlerError, HandlerResult};
 use crate::{AipFromLua, AipParams, HandlerCallContext};
@@ -46,6 +44,8 @@ pub struct AipGrabFetchWebParams {
 	pub strategy: Option<AipGrabWebStrategy>,
 	/// Maximum eligible HTML link depth. HTTP links stay on the effective origin and within its base directory. Fragments are deduplicated, query links are skipped, inspected HTML is limited to 8 MiB, and linked 404 or 410 responses are skipped. Git ignores this option.
 	pub max_link_depth: Option<usize>,
+	/// Optional delay in milliseconds before each HTTP request after the first. Defaults to 100 ms when omitted; set to 0 to disable throttling. Negative values are invalid. Git ignores this option.
+	pub throttle_ms: Option<i32>,
 	#[serde(flatten)]
 	pub options: AipGrabFetchOptions,
 }
@@ -71,6 +71,7 @@ impl AipFromLua for AipGrabFetchWebParams {
 			base_dir: super::fetch_types::optional_string(table, "base_dir")?,
 			strategy,
 			max_link_depth: super::fetch_types::optional_usize(table, "max_link_depth", 0)?,
+			throttle_ms: super::fetch_types::optional_nonnegative_i32(table, "throttle_ms")?,
 			options: AipGrabFetchOptions::parse(table)?,
 		})
 	}
@@ -91,13 +92,16 @@ pub(crate) async fn aip_grab_fetch_web_handler(
 		})?
 		.map_err(|error| HandlerError::custom(format!("[PATH_POLICY_DENIED] {error}")))?;
 
-	let mut fetch_params = grabr::FetchWebParams::new(params.url, dest_dir.clone())
-		.with_options(params.options.into_grabr_options());
+	let mut fetch_params =
+		grabr::FetchWebParams::new(params.url, dest_dir.clone()).with_options(params.options.into_grabr_options());
 	if let Some(strategy) = params.strategy {
 		fetch_params = fetch_params.with_strategy(strategy.into_grabr_strategy());
 	}
 	if let Some(max_link_depth) = params.max_link_depth {
 		fetch_params = fetch_params.with_max_link_depth(max_link_depth);
+	}
+	if let Some(throttle_ms) = params.throttle_ms {
+		fetch_params = fetch_params.with_throttle_ms(throttle_ms);
 	}
 
 	let result = grabr::fetch_web(fetch_params)
@@ -136,6 +140,7 @@ mod tests {
 			base_dir: None,
 			strategy: Some(AipGrabWebStrategy::Http),
 			max_link_depth,
+			throttle_ms: None,
 			options: AipGrabFetchOptions::default(),
 		}
 	}
@@ -156,19 +161,11 @@ mod tests {
 			web_params(url.clone(), "depth-zero".to_string(), Some(0)),
 		)
 		.await?;
-		let shallow_paths = shallow
-			.files
-			.iter()
-			.map(|file| file.path.as_str())
-			.collect::<Vec<_>>();
+		let shallow_paths = shallow.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>();
 		assert_eq!(shallow_paths, vec!["index.html"]);
 		assert!(root.path().join("depth-zero/index.html").is_file());
 
-		let deep = aip_grab_fetch_web_handler(
-			call_ctx,
-			web_params(url, "depth-one".to_string(), Some(1)),
-		)
-		.await?;
+		let deep = aip_grab_fetch_web_handler(call_ctx, web_params(url, "depth-one".to_string(), Some(1))).await?;
 		let deep_paths = deep.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>();
 		assert_eq!(deep_paths, vec!["child.html", "index.html"]);
 		assert!(root.path().join("depth-one/index.html").is_file());
@@ -223,6 +220,47 @@ mod tests {
 			.eval::<Value>()?;
 		let parsed = AipGrabFetchWebParams::from_lua(&lua, zero_depth)?;
 		assert_eq!(parsed.max_link_depth, Some(0));
+
+		Ok(())
+	}
+
+	#[test]
+	fn web_params_parse_optional_throttle_ms_and_reject_invalid_values() -> crate::Result<()> {
+		let lua = Lua::new();
+
+		let omitted = lua
+			.load(r#"return { url = "http://127.0.0.1/", dest_dir = "out" }"#)
+			.eval::<Value>()?;
+		let parsed = AipGrabFetchWebParams::from_lua(&lua, omitted)?;
+		assert_eq!(parsed.throttle_ms, None);
+
+		let zero = lua
+			.load(r#"return { url = "http://127.0.0.1/", dest_dir = "out", throttle_ms = 0 }"#)
+			.eval::<Value>()?;
+		let parsed = AipGrabFetchWebParams::from_lua(&lua, zero)?;
+		assert_eq!(parsed.throttle_ms, Some(0));
+
+		let positive = lua
+			.load(r#"return { url = "http://127.0.0.1/", dest_dir = "out", throttle_ms = 25 }"#)
+			.eval::<Value>()?;
+		let parsed = AipGrabFetchWebParams::from_lua(&lua, positive)?;
+		assert_eq!(parsed.throttle_ms, Some(25));
+
+		let negative = lua
+			.load(r#"return { url = "http://127.0.0.1/", dest_dir = "out", throttle_ms = -1 }"#)
+			.eval::<Value>()?;
+		let error = AipGrabFetchWebParams::from_lua(&lua, negative)
+			.err()
+			.ok_or_else(|| crate::Error::custom("Expected a negative throttle delay to be rejected"))?;
+		assert!(error.to_string().contains("nonnegative integer"));
+
+		let too_large = lua
+			.load(r#"return { url = "http://127.0.0.1/", dest_dir = "out", throttle_ms = 2147483648 }"#)
+			.eval::<Value>()?;
+		let error = AipGrabFetchWebParams::from_lua(&lua, too_large)
+			.err()
+			.ok_or_else(|| crate::Error::custom("Expected an out-of-range throttle delay to be rejected"))?;
+		assert!(error.to_string().contains("too large"));
 
 		Ok(())
 	}

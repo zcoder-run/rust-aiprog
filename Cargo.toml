@@ -38,15 +38,20 @@ members = [
 ]
 resolver = "3"
 
+[patch.crates-io]
+# genai = { git = "https://github.com/jeremychone/rust-genai.git"}
+# modql = { git = "https://github.com/jeremychone/rust-modql.git" }
+
 [dependencies]
 # -- Macros
 aiprog-macros = { path = "crates/aiprog-macros" }
 # -- Async
 tokio = { version = "1", features = ["full"] }
-# -- AI
+# -- AI & ZCoder utils
 genai = { version = "0.7.0" }
 markex = { version = "0.3.0" }
 refinr = { version = "0.0.4" }
+grabr = { git = "https://github.com/zcoder-run/rust-grabr"}
 # -- Json & Data Formats
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -73,7 +78,6 @@ blake3 = "1.8.2"
 base64 = "0.23"
 bs58 = "0.5.1"
 # -- Files
-grabr = "0.0.2"
 simple-fs = { version = "0.13", features = ["with-json"]}
 glob = "0.3"
 # -- Others

@@ -308,6 +308,15 @@ pub(crate) fn optional_usize(table: &Table, key: &str, minimum: usize) -> crate:
 	Ok(Some(value))
 }
 
+pub(crate) fn optional_nonnegative_i32(table: &Table, key: &str) -> crate::Result<Option<i32>> {
+	let Some(value) = optional_nonnegative_integer(table, key)? else {
+		return Ok(None);
+	};
+	i32::try_from(value)
+		.map(Some)
+		.map_err(|_| crate::Error::custom(format!("Property '{key}' is too large")))
+}
+
 fn optional_u64(table: &Table, key: &str) -> crate::Result<Option<u64>> {
 	optional_nonnegative_integer(table, key)?
 		.map(|value| u64::try_from(value).map_err(|_| crate::Error::custom(format!("Property '{key}' is too large"))))

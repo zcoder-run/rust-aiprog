@@ -220,6 +220,7 @@ fn test_grab_generated_docs_match_flat_lua_api() -> Result<()> {
 		"adopt_existing",
 		"html_slim",
 		"html_to_md",
+		"throttle_ms",
 	] {
 		assert!(web_properties.contains_key(field), "missing web property {field}");
 	}
@@ -236,6 +237,14 @@ fn test_grab_generated_docs_match_flat_lua_api() -> Result<()> {
 	assert!(is_required(&local_schema, "dest_dir"));
 	assert!(is_required(&web_schema, "url"));
 	assert!(is_required(&web_schema, "dest_dir"));
+	assert!(!is_required(&web_schema, "throttle_ms"));
+	let throttle_schema = web_properties
+		.get("throttle_ms")
+		.expect("web schema should expose throttle_ms");
+	assert!(throttle_schema
+		.get("description")
+		.and_then(serde_json::Value::as_str)
+		.is_some_and(|description| description.contains("Defaults to 100 ms")));
 
 	let local_schema_text = serde_json::to_string(&local_schema)?;
 	assert!(local_schema_text.contains("\"type\":\"string\""));
@@ -267,6 +276,7 @@ fn test_grab_generated_docs_match_flat_lua_api() -> Result<()> {
 		"html_to_md?",
 		"strategy?",
 		"max_link_depth?",
+		"throttle_ms?",
 	] {
 		assert!(doc.contains(field), "missing documented optional field {field}");
 	}

@@ -9,8 +9,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let result = engine
 		.exec(
 			r#"
-			return aip.grab.fetch_web({
+			aip.grab.fetch_web({
 				url = "https://britesnow.com/",
+				dest_dir = "examples/.out/c06-grab/",
+				html_to_md = true
+			})
+
+			aip.grab.fetch_web({
+				url = "https://docs.rs/crate/genai/latest/download",
 				dest_dir = "examples/.out/c06-grab/",
 				html_to_md = true
 			})
