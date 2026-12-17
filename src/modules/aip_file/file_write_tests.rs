@@ -75,7 +75,7 @@ fn test_write_append_delete_handlers() -> Result<()> {
 	let dir_ctx =
 		DirContext::from_base_dir(temp_dir.to_str().unwrap()).map_err(|e| crate::Error::custom(e.to_string()))?;
 
-	let mut running_ctx = crate::running_context::RunningContext::default();
+	let mut running_ctx = crate::RunningContext::default();
 	running_ctx.insert(dir_ctx);
 	let handle = crate::running_context::RunningContextHandle::new(running_ctx);
 	let call = HandlerCallContext::new(handle);
@@ -147,7 +147,7 @@ fn test_copy_and_move_handlers() -> Result<()> {
 	let dir_ctx =
 		DirContext::from_base_dir(temp_dir.to_str().unwrap()).map_err(|e| crate::Error::custom(e.to_string()))?;
 
-	let mut running_ctx = crate::running_context::RunningContext::default();
+	let mut running_ctx = crate::RunningContext::default();
 	running_ctx.insert(dir_ctx);
 	let handle = crate::running_context::RunningContextHandle::new(running_ctx);
 	let call = HandlerCallContext::new(handle);
@@ -232,7 +232,7 @@ fn test_ensure_exists_and_ensure_dir_handlers() -> Result<()> {
 	let dir_ctx =
 		DirContext::from_base_dir(temp_dir.to_str().unwrap()).map_err(|e| crate::Error::custom(e.to_string()))?;
 
-	let mut running_ctx = crate::running_context::RunningContext::default();
+	let mut running_ctx = crate::RunningContext::default();
 	running_ctx.insert(dir_ctx);
 	let handle = crate::running_context::RunningContextHandle::new(running_ctx);
 	let call = HandlerCallContext::new(handle);

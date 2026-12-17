@@ -442,7 +442,7 @@ async fn test_lua_engine_async_lua_only_output() -> Result<()> {
 async fn test_lua_engine_stdlib_configuration() -> Result<()> {
 	// -- Setup & Fixtures
 	let engine = ScriptEngine::builder().with_registry(AipRegistry::from_empty()).build()?;
-	let running = engine.start()?;
+	let running = engine.start_session()?;
 	let lua = running.engine.lua();
 
 	// -- Check enabled libraries
@@ -475,3 +475,109 @@ async fn test_lua_engine_stdlib_configuration() -> Result<()> {
 }
 
 // endregion: --- Standard libraries
+
+#[tokio::test]
+async fn test_engine_exec_root_events_match_current_run_id() -> Result<()> {
+	// -- Setup & Fixtures
+	use crate::{AipExecEvent, AipRunStatus, new_exec_channel};
+
+	let registry = AipRegistryBuilder::default()
+		.register_sync("aip.test.run_id", |call: crate::HandlerCallContext, _: TestParams| {
+			let run_id = call
+				.current_run_id()
+				.map_err(|error| HandlerError::custom(error.to_string()))?
+				.ok_or_else(|| HandlerError::custom("Should have a current run ID"))?;
+			Ok(TestResponse { data: run_id.to_string() })
+		})?
+		.build();
+	let engine = ScriptEngine::builder().with_registry(registry).build()?;
+	let (tx, mut rx) = new_exec_channel();
+	let parent_id = uuid::Uuid::now_v7();
+	let context = RunningContext::default().with_exec_tx(tx).with_parent_run_id(parent_id);
+
+	// -- Exec
+	let handle = engine.exec("return aip.test.run_id({data=''})", context);
+	let run_id = handle.run_id();
+	let created = rx.recv().await;
+	let updated = rx.recv().await;
+	let outcome = handle.wait().await?;
+	let output = outcome.result?;
+
+	// -- Check
+	let Some(AipExecEvent::RunCreated(created)) = created else {
+		return Err("Should create the root".into());
+	};
+	let Some(AipExecEvent::RunUpdated(updated)) = updated else {
+		return Err("Should close the root".into());
+	};
+	assert_eq!(run_id.get_version_num(), 7);
+	assert_eq!(created.id, run_id);
+	assert_eq!(created.parent_id, Some(parent_id));
+	assert_eq!(created.kind.as_deref(), Some("script"));
+	assert_eq!(created.status, AipRunStatus::Running);
+	assert!(created.start_us.is_some());
+	assert!(created.end_us.is_none());
+	assert_eq!(updated.id, run_id);
+	assert_eq!(updated.parent_id, Some(parent_id));
+	assert_eq!(updated.start_us, created.start_us);
+	assert_eq!(updated.status, AipRunStatus::Success);
+	assert!(updated.end_us.is_some());
+	assert!(updated.error.is_none());
+	assert_eq!(output["data"], serde_json::Value::from(run_id.to_string()));
+	assert_eq!(updated.output.as_deref(), Some(&output));
+	assert!(outcome.context.get::<crate::AipExecTx>().is_none());
+	assert!(rx.recv().await.is_none());
+	Ok(())
+}
+
+#[tokio::test]
+async fn test_running_engine_exec_root_events_blocking_receiver() -> Result<()> {
+	// -- Setup & Fixtures
+	use crate::{AipExecEvent, AipRunStatus, new_exec_channel};
+
+	let engine = ScriptEngine::builder().with_registry(AipRegistry::from_empty()).build()?;
+	let mut running = engine.start()?;
+	let (tx, rx) = new_exec_channel();
+	let rx = rx.into_sync();
+
+	// -- Exec
+	let handle = running.exec("return 42", RunningContext::default().with_exec_tx(tx));
+	let run_id = handle.run_id();
+	let reader = tokio::task::spawn_blocking(move || (rx.recv(), rx.recv(), rx.recv()));
+	let outcome = handle.wait().await?;
+	let (created, updated, eof) = reader.await?;
+
+	// -- Check
+	let Some(AipExecEvent::RunCreated(created)) = created else {
+		return Err("Should create the root".into());
+	};
+	let Some(AipExecEvent::RunUpdated(updated)) = updated else {
+		return Err("Should close the root".into());
+	};
+	assert_eq!(created.id, run_id);
+	assert_eq!(updated.id, run_id);
+	assert_eq!(updated.status, AipRunStatus::Success);
+	assert_eq!(updated.output.as_deref(), Some(&serde_json::Value::from(42)));
+	assert!(eof.is_none());
+	assert_eq!(outcome.result?, serde_json::Value::from(42));
+	Ok(())
+}
+
+#[tokio::test]
+async fn test_engine_exec_root_events_disconnected_receiver() -> Result<()> {
+	// -- Setup & Fixtures
+	let engine = ScriptEngine::builder().with_registry(AipRegistry::from_empty()).build()?;
+	let (tx, rx) = crate::new_exec_channel();
+	drop(rx);
+
+	// -- Exec
+	let outcome = engine
+		.exec("return true", RunningContext::default().with_exec_tx(tx))
+		.wait()
+		.await?;
+
+	// -- Check
+	assert_eq!(outcome.result?, serde_json::Value::Bool(true));
+	assert!(outcome.context.get::<crate::AipExecTx>().is_none());
+	Ok(())
+}

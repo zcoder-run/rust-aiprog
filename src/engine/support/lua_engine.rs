@@ -48,6 +48,25 @@ impl LuaEngine {
 			.map_err(|err| LuaErrorDetails::from_lua_error(&err, script))?;
 		Ok(value)
 	}
+
+	pub(in crate::engine) async fn exec_main(
+		&self,
+		script: &str,
+		params: serde_json::Value,
+	) -> Result<serde_json::Value> {
+		self.exec_raw(script).await?;
+		let lua = self.lua();
+		let main = lua.globals().raw_get::<mlua::Value>("main")?;
+		let mlua::Value::Function(main) = main else {
+			return Err("Batch script must define a global function main(params)".into());
+		};
+		let params = mlua::Value::x_from_json_value(lua, params)?;
+		let value: mlua::Value = main
+			.call_async(params)
+			.await
+			.map_err(|err| LuaErrorDetails::from_lua_error(&err, script))?;
+		Ok(value.x_to_json_value()?.unwrap_or_default())
+	}
 }
 
 // region:    --- Support

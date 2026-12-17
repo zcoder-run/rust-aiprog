@@ -1,11 +1,17 @@
+use crate::event::exec_lifecycle::RunScope;
+use crate::{AipExecTx, ScriptEngine};
 use core::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
+/// Owned, typed state supplied to a single script execution.
 #[derive(Default)]
 pub struct RunningContext {
 	values: HashMap<TypeId, Box<dyn Any + Send + Sync + 'static>>,
+	parent_run_id: Option<Uuid>,
+	pub(crate) run_scope: Option<RunScope>,
 }
 
 impl fmt::Debug for RunningContext {
@@ -16,6 +22,27 @@ impl fmt::Debug for RunningContext {
 	}
 }
 
+/// Execution options.
+impl RunningContext {
+	/// Supplies the event sender for this execution. The sender is not returned in the outcome.
+	pub fn with_exec_tx(mut self, tx: AipExecTx) -> Self {
+		self.insert(tx);
+		self
+	}
+
+	/// Sets the optional parent of this execution's root run.
+	pub fn with_parent_run_id(mut self, parent_run_id: impl Into<Option<Uuid>>) -> Self {
+		self.parent_run_id = parent_run_id.into();
+		self
+	}
+
+	/// Returns the supplied parent run ID, if any.
+	pub fn parent_run_id(&self) -> Option<Uuid> {
+		self.parent_run_id
+	}
+}
+
+/// Typed values.
 impl RunningContext {
 	pub fn insert<T>(&mut self, value: T) -> Option<T>
 	where
@@ -53,9 +80,22 @@ impl RunningContext {
 #[derive(Clone)]
 pub struct HandlerCallContext {
 	running: RunningContextHandle,
+	script_engine: Option<ScriptEngine>,
+	run_scope_override: Option<RunScope>,
 }
 
 impl HandlerCallContext {
+	/// Returns the current run ID, or `None` when invoked outside a tracked execution.
+	pub fn current_run_id(&self) -> core::result::Result<Option<Uuid>, ContextAccessError> {
+		Ok(self.run_scope()?.as_ref().map(RunScope::id))
+	}
+
+	pub(crate) fn run_scope(&self) -> core::result::Result<Option<RunScope>, ContextAccessError> {
+		let slot = self.running.inner.lock().map_err(|_| ContextAccessError::LockPoisoned)?;
+		let context = slot.as_ref().ok_or(ContextAccessError::ContextUnavailable)?;
+		Ok(self.run_scope_override.as_ref().or(context.run_scope.as_ref()).cloned())
+	}
+
 	pub fn with<T, R>(&self, action: impl FnOnce(&T) -> R) -> core::result::Result<R, ContextAccessError>
 	where
 		T: Any + Send + Sync + 'static,
@@ -71,7 +111,26 @@ impl HandlerCallContext {
 	}
 
 	pub(crate) fn new(running: RunningContextHandle) -> Self {
-		Self { running }
+		Self {
+			running,
+			script_engine: None,
+			run_scope_override: None,
+		}
+	}
+
+	pub(crate) fn with_script_engine(mut self, script_engine: ScriptEngine) -> Self {
+		self.script_engine = Some(script_engine);
+		self
+	}
+
+	pub(crate) fn script_engine(&self) -> Option<&ScriptEngine> {
+		self.script_engine.as_ref()
+	}
+
+	pub(crate) fn for_run(&self, scope: RunScope) -> Self {
+		let mut child = self.clone();
+		child.run_scope_override = Some(scope);
+		child
 	}
 }
 

@@ -1,15 +1,15 @@
-use crate::RunningEngine;
+use super::script_engine::RunningSession;
 use crate::ScriptEngine;
 use crate::lua_exts::LuaExt;
 use mlua::Value;
 
 type Result<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 
-fn setup_engine() -> Result<RunningEngine> {
+fn setup_engine() -> Result<RunningSession> {
 	let engine = ScriptEngine::builder()
 		.with_registry(crate::modules::init_registry()?)
 		.build()?;
-	Ok(engine.start()?)
+	Ok(engine.start_session()?)
 }
 
 // region:    --- Built-in modules integration

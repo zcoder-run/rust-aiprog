@@ -105,8 +105,37 @@ end
 
 ## Error Handling Conventions
 
+Run pin patches treat omitted fields and Lua `nil` as unchanged. For `aip.run.pin`,
+explicit `txt` and `md` kinds require raw string content; other explicit kinds
+JSON-encode the supplied value. When `kind` is omitted, strings stay raw and
+other supplied values are JSON-encoded. AIProg does not look up the stored kind.
+
 AIP functions distinguish between fatal/invalid usage errors and expected domain outcomes:
 
 - **Parameter Errors**: Passing invalid parameter shapes, wrong data types, or conflicting parameters raises a descriptive Lua error (halting execution unless caught with `pcall`).
 - **Domain Errors / Rejections**: Operations that fail due to external conditions (like network failure or path policy violation) raise an error containing a distinct error message and prefix (e.g. `[PATH_POLICY_DENIED]`).
 - **HTTP Status Codes**: `aip.web.*` operations succeed at the Lua level as long as the HTTP exchange completes, setting `success = false`, `status = <code >`, and `error = "<msg>"` on the returned table so scripts can inspect error responses.
+
+## Lua batch execution
+
+`aip.run.exec_batch` takes exactly one of `script` (inline Lua) or `script_path`
+(resolved through the current directory read policy). It reads the source once.
+`items` is a dense array of JSON-compatible tables. Each started item loads the
+source in a fresh Lua VM and calls its global `main(params)` with that item's
+table. The child inherits the registry, Lua runtime policy, native installers,
+and typed running context, but does not inherit Lua globals from its caller or
+other items.
+
+- `on_error = "stop"` stops after the first failed item, even if `max_errors` is supplied.
+
+- `on_error = "continue"` runs all items unless `max_errors` is supplied. A limit stops execution when the failure count reaches that positive integer.
+
+- When `on_error` is omitted, the default is `"stop"` without a limit and `"continue"` with a limit.
+
+The result contains `run_id`, `total`, `succeeded`, `failed`, `pending`, and
+`items` in input order. Each item includes its `run_id`; successful items carry
+`output` (including JSON null for Lua nil), failed items carry `error`, and
+pending items carry neither. Item failures are returned in the summary, not
+raised to the calling Lua script. The batch run itself is marked failed when any
+item fails, and its terminal snapshot still carries the summary. Untouched
+items remain pending and receive no terminal update.

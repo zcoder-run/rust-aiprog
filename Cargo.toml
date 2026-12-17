@@ -47,6 +47,7 @@ resolver = "3"
 aiprog-macros = { path = "crates/aiprog-macros" }
 # -- Async
 tokio = { version = "1", features = ["full"] }
+crossfire = "3.1.12"
 # -- AI & ZCoder utils
 genai = { version = "0.7.0" }
 markex = { version = "0.3.0" }
@@ -74,6 +75,8 @@ num-format = "0.4.4"
 humantime = "2.3.0"
 # -- Hash
 blake3 = "1.8.2"
+# -- IDs
+uuid = { version = "1", features = ["v7"] }
 # -- BaseX
 base64 = "0.23"
 bs58 = "0.5.1"

@@ -203,33 +203,42 @@ impl AipIntoLua for AipGrabFetchOutput {
 
 impl AipOutput for AipGrabFetchOutput {}
 
-pub(crate) fn project_fetch_result(result: grabr::FetchResult, dest_dir: SPath) -> AipGrabFetchOutput {
-	let files = result
-		.files
-		.into_iter()
-		.map(|file| AipGrabFetchedFile {
-			path: file.path.as_str().to_string(),
-			size: file.size,
-			status: project_file_status(file.status),
-			conflict: file.conflict.map(project_conflict_reason),
-		})
-		.collect();
+pub(crate) fn project_fetch_result(outcome: grabr::FetchOutcome, dest_dir: SPath) -> AipGrabFetchOutput {
+	let files = outcome.files.into_iter().map(project_fetched_file).collect();
 
 	AipGrabFetchOutput {
-		source: result.source,
-		kind: project_resource_kind(result.kind),
+		source: outcome.source,
+		kind: project_resource_kind(outcome.kind),
 		dest_dir: dest_dir.as_str().to_string(),
 		files,
 		stats: AipGrabFetchStats {
-			added: result.stats.added,
-			updated: result.stats.updated,
-			unchanged: result.stats.unchanged,
-			adopted: result.stats.adopted,
-			retained: result.stats.retained,
-			removed: result.stats.removed,
-			conflicts: result.stats.conflicts,
-			bytes_transferred: result.stats.bytes_transferred,
+			added: outcome.stats.added,
+			updated: outcome.stats.updated,
+			unchanged: outcome.stats.unchanged,
+			adopted: outcome.stats.adopted,
+			retained: outcome.stats.retained,
+			removed: outcome.stats.removed,
+			conflicts: outcome.stats.conflicts,
+			bytes_transferred: outcome.stats.bytes_transferred,
 		},
+	}
+}
+
+pub(crate) fn project_fetched_file(file: grabr::FetchedFile) -> AipGrabFetchedFile {
+	project_fetched_file_fields(file.path.as_str(), file.size, file.status, file.conflict)
+}
+
+fn project_fetched_file_fields(
+	path: &str,
+	size: u64,
+	status: grabr::FileStatus,
+	conflict: Option<grabr::ConflictReason>,
+) -> AipGrabFetchedFile {
+	AipGrabFetchedFile {
+		path: path.to_owned(),
+		size,
+		status: project_file_status(status),
+		conflict: conflict.map(project_conflict_reason),
 	}
 }
 
@@ -447,6 +456,71 @@ mod tests {
 			.err()
 			.ok_or_else(|| crate::Error::custom("Expected zero timeout to be rejected"))?;
 		assert!(error.to_string().contains("greater than zero"));
+
+		Ok(())
+	}
+
+	#[test]
+	fn test_aip_grab_fetch_types_project_file_status_mapping() -> crate::Result<()> {
+		// -- Exec & Check
+		for (status, expected) in [
+			(grabr::FileStatus::Added, AipGrabFileStatus::Added),
+			(grabr::FileStatus::Updated, AipGrabFileStatus::Updated),
+			(grabr::FileStatus::Unchanged, AipGrabFileStatus::Unchanged),
+			(grabr::FileStatus::Adopted, AipGrabFileStatus::Adopted),
+			(grabr::FileStatus::Retained, AipGrabFileStatus::Retained),
+			(grabr::FileStatus::Removed, AipGrabFileStatus::Removed),
+			(grabr::FileStatus::Conflict, AipGrabFileStatus::Conflict),
+		] {
+			assert_eq!(project_file_status(status), expected);
+		}
+
+		Ok(())
+	}
+
+	#[test]
+	fn test_aip_grab_fetch_types_project_conflict_reason_mapping() -> crate::Result<()> {
+		// -- Exec & Check
+		for (reason, expected) in [
+			(
+				grabr::ConflictReason::LocallyModified,
+				AipGrabConflictReason::LocallyModified,
+			),
+			(
+				grabr::ConflictReason::UnmanagedDestination,
+				AipGrabConflictReason::UnmanagedDestination,
+			),
+			(
+				grabr::ConflictReason::IncompatibleDestination,
+				AipGrabConflictReason::IncompatibleDestination,
+			),
+		] {
+			assert_eq!(project_conflict_reason(reason), expected);
+		}
+
+		Ok(())
+	}
+
+	#[test]
+	fn test_aip_grab_fetch_types_project_fetched_file_fields_conflict_details() -> crate::Result<()> {
+		// -- Exec
+		let file = project_fetched_file_fields(
+			"docs/guide.md",
+			42,
+			grabr::FileStatus::Conflict,
+			Some(grabr::ConflictReason::LocallyModified),
+		);
+		let clean = project_fetched_file_fields("docs/readme.md", 0, grabr::FileStatus::Added, None);
+
+		// -- Check
+		assert_eq!(file.path, "docs/guide.md");
+		assert_eq!(file.size, 42);
+		assert_eq!(file.status, AipGrabFileStatus::Conflict);
+		assert_eq!(file.conflict, Some(AipGrabConflictReason::LocallyModified));
+		assert_eq!(clean.path, "docs/readme.md");
+		assert_eq!(clean.size, 0);
+		assert_eq!(clean.status, AipGrabFileStatus::Added);
+		assert_eq!(clean.conflict, None);
 
 		Ok(())
 	}

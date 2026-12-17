@@ -21,7 +21,7 @@ async fn test_aip_web_get_parse_json_simple() -> TestResult {
 	// -- Exec
 	let result = engine
 		.exec(
-			&format!(r#"return aip.web.get{{ url = "{url}", parse = true }}"#),
+			format!(r#"return aip.web.get{{ url = "{url}", parse = true }}"#),
 			RunningContext::default(),
 		)
 		.await?
@@ -56,7 +56,7 @@ async fn test_aip_web_post_string_inferred_content_type() -> TestResult {
 	// -- Exec
 	let result = engine
 		.exec(
-			&format!(r#"return aip.web.post{{ url = "{url}", body = "plain text message" }}"#),
+			format!(r#"return aip.web.post{{ url = "{url}", body = "plain text message" }}"#),
 			RunningContext::default(),
 		)
 		.await?
@@ -96,7 +96,7 @@ async fn test_aip_web_post_explicit_content_type_override() -> TestResult {
 	// -- Exec
 	let result = engine
 		.exec(
-			&format!(
+			format!(
 				r#"return aip.web.post{{ url = "{url}", body = {{ item = "test" }}, content_type = "application/vnd.api+json", parse = true }}"#
 			),
 			RunningContext::default(),
@@ -138,7 +138,7 @@ async fn test_aip_web_post_omitted_body() -> TestResult {
 	// -- Exec
 	let result = engine
 		.exec(
-			&format!(r#"return aip.web.post{{ url = "{url}" }}"#),
+			format!(r#"return aip.web.post{{ url = "{url}" }}"#),
 			RunningContext::default(),
 		)
 		.await?
@@ -172,7 +172,7 @@ async fn test_aip_web_post_json_request_body() -> TestResult {
 	// -- Exec
 	let result = engine
 		.exec(
-			&format!(
+			format!(
 				r#"return aip.web.post{{ url = "{url}", body = {{ name = "Ada", active = true }}, parse = true }}"#
 			),
 			RunningContext::default(),
@@ -219,7 +219,7 @@ async fn test_aip_web_get_http_error_response() -> TestResult {
 	// -- Exec
 	let result = engine
 		.exec(
-			&format!(r#"return aip.web.get{{ url = "{url}" }}"#),
+			format!(r#"return aip.web.get{{ url = "{url}" }}"#),
 			RunningContext::default(),
 		)
 		.await?
@@ -248,7 +248,7 @@ async fn test_aip_web_get_query_params() -> TestResult {
 	// -- Exec
 	let result = engine
 		.exec(
-			&format!(
+			format!(
 				r#"return aip.web.get{{ url = "{url}", query_params = {{ ["space key"] = "hello world", tag = {{ "rust", "web" }} }} }}"#
 			),
 			RunningContext::default(),
@@ -288,7 +288,7 @@ async fn test_aip_web_post_query_params() -> TestResult {
 	// -- Exec
 	let result = engine
 		.exec(
-			&format!(
+			format!(
 				r#"return aip.web.post{{ url = "{url}", body = "payload", query_params = {{ ["filter/value"] = "a&b=c", id = "42", tag = {{ "one", "two" }} }} }}"#
 			),
 			RunningContext::default(),

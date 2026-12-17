@@ -27,18 +27,19 @@ let engine = ScriptEngine::builder()
 	.with_registry(registry)
 	.build()?;
 
-let mut context = RunningContext::default();
+let mut context = AipRunningContext::default();
 context.insert(String::from("execution state"));
 
 let outcome = engine
 	.exec("return 42", context)
+	.wait()
 	.await?;
 
 let value = outcome.result?;
 let context = outcome.context;
 ```
 
-`outcome.result` contains either the script result or the script error. The `RunningContext` is recovered in either case when Lua state destruction and context recovery both succeed.
+`outcome.result` contains either the script result or the script error. The `AipRunningContext` is recovered in either case when context handoff succeeds.
 
 ## Architecture at a glance
 
@@ -105,16 +106,19 @@ The implemented execution lifecycle is:
 
 ```rust
 let mut running = engine.start()?;
-let outcome = running.exec(script, context).await?;
+let handle = running.exec(script, context);
+let outcome = handle.wait().await?;
 ```
 
 `ScriptEngine::exec` is the convenience operation that starts a session, executes one script, and drops the session:
 
 ```rust
-let outcome = engine.exec(script, context).await?;
+let outcome = engine.exec(script, context).wait().await?;
 ```
 
-`RunningEngine::exec` borrows `&mut self`, so one running engine can execute multiple scripts sequentially while its Lua state persists. It takes the supplied context from the internal slot after each execution.
+Both `exec` methods submit work to the current Tokio runtime and immediately return an `AipExecHandle` with a UUID v7. `RunningEngine::exec` borrows `&mut self` only for submission. Scripts execute in submission order on the same session, even if the host waits on handles out of order. The session takes the supplied context from the internal slot after each execution.
+
+Use `handle.wait().await` or `handle.into_completed_rx().recv().await` for the typed completion result. Dropping either handle does not cancel execution. Without an active Tokio runtime, completion reports `AipExecError::RuntimeUnavailable`. Awaiting the handle directly remains supported for existing callers and returns `EngineError` on lifecycle or task failure.
 
 ## Registry architecture
 
@@ -245,14 +249,14 @@ let policy = LuaRuntimePolicy::default()
 
 ## Error and context recovery
 
-The engine distinguishes script errors from lifecycle errors.
+The engine distinguishes script errors from lifecycle and task errors. `AipExecHandle::wait` reports worker panic, abort, or loss of completion through `AipExecError`. A worker that panics or is aborted while executing in a shared session invalidates that session. Subsequent submissions fail rather than reuse its Lua VM.
 
-`RunOutcome<T>` contains:
+`AipExecOutcome<T>` contains:
 
 ```rust
-pub struct RunOutcome<T, E = crate::Error> {
+pub struct AipExecOutcome<T = serde_json::Value, E = crate::Error> {
 	pub result: core::result::Result<T, E>,
-	pub context: RunningContext,
+	pub context: AipRunningContext,
 }
 ```
 
@@ -263,9 +267,9 @@ If engine setup fails, `ScriptEngine::start` returns `EngineError::Start`, which
 `-Setup` contains the setup source error. No context is supplied during session creation, so no context recovery is attempted.
 
 
-If execution finishes but the context cannot be recovered, `RunningEngine::exec` returns `RunningEngineFinishError<T>`. It retains the script result alongside the recovery error.
+If execution finishes but the context cannot be recovered, completion reports an engine finish-recovery error. Its `RunningEngineFinishError<T>` retains the script result alongside the recovery error.
 
-`EngineError` wraps build, start, and finish-recovery errors for the convenience `ScriptEngine::exec` API.
+`EngineError` wraps build, start, and finish-recovery errors. An engine failure reported through `wait` is wrapped in `AipExecError::Engine`.
 
 ## Isolation guarantees
 

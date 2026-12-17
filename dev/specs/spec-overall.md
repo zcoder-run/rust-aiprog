@@ -12,7 +12,7 @@ This specification is the starting point for the architecture. The linked specif
 | Script authoring      | `ScriptEngine::generate_doc`, Lua                               | Describes the selected API to a person or model so they can write a script against it.                             |
 | Lua execution         | `RunningEngine`, `LuaRuntimePolicy`, `NativeFunctionSet`        | Owns the Lua session and runs scripts with the configured libraries, handlers, and native functions.               |
 | Rust handler boundary | `AipParams`, `HandlerCallContext`, `HandlerResult`, `AipOutput` | Converts a Lua argument into typed Rust input, runs host code, and converts the result back to Lua.                |
-| Host result           | `RunOutcome`                                                    | Returns the script result or script error alongside the recovered execution context when context handoff succeeds. |
+| Host result           | `AipExecHandle`, `AipExecOutcome`                                | Separates spawned completion from the script result and its recovered execution context.                           |
 
 The central distinction is between **what a script can call**, **what Lua itself can do**, and **what host state a handler can access**. The registry, runtime policy, and running context control those concerns separately.
 
@@ -42,12 +42,12 @@ References: [Generated API example](../../examples/.out/c03-doc.md), [schema ref
 
 ### 4. Execute and recover the result
 
-Use `ScriptEngine::exec(script, context).await` for a one-shot execution in a fresh Lua session. Use `ScriptEngine::start()` to create a `RunningEngine` when sequential scripts must share Lua state. Each `RunningEngine::exec` call takes its own owned context, makes it available to handlers for that execution, and takes it back out when the execution finishes. Lua globals persist within a session but are not shared across sessions.
+Use `ScriptEngine::exec(script, context)` to submit a one-shot execution in a fresh Lua session on the current Tokio runtime. Use `ScriptEngine::start()` to create a `RunningEngine` when scripts must share Lua state. Each `exec` returns a handle immediately. A running session executes submissions in order, temporarily making each owned context available to its handlers. Lua globals persist within a session but are not shared across sessions.
 
-The outer execution result reports engine lifecycle failures. If execution returns a `RunOutcome`, `outcome.result` contains either the script value, represented as JSON at the host boundary, or a script error. The recovered context remains available in either case. `RunOutcome::into_parts()` separates the two.
+Await `handle.wait()` to receive the outcome or an `AipExecError` for an engine or task failure. If execution returns an `AipExecOutcome`, `outcome.result` contains either the script value, represented as JSON at the host boundary, or a script error. The recovered context remains available in either case. `AipExecOutcome::into_parts()` separates the two. `RunningContext` and `RunOutcome` remain available as compatibility names.
 
 ```rust
-use aiprog::{AipRegistry, RunningContext, ScriptEngine};
+use aiprog::{AipRegistry, AipRunningContext, ScriptEngine};
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
 	let engine = ScriptEngine::builder()
@@ -55,7 +55,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 		.build()?;
 
 	let outcome = engine
-		.exec("return { message = 'hello' }", RunningContext::default())
+		.exec("return { message = 'hello' }", AipRunningContext::default())
+		.wait()
 		.await?;
 
 	let (result, _context) = outcome.into_parts();

@@ -10,6 +10,7 @@ mod ai_context;
 mod base;
 mod engine;
 mod error_lua_details;
+mod event;
 mod lua_exts;
 mod run_outcome;
 mod running_context;
@@ -25,11 +26,13 @@ pub use ai_context::AiContext;
 pub use error::{Error, Result};
 pub use error_lua_details::LuaErrorDetails;
 pub use modules::{AbsolutePathPolicy, DirContext, DirPolicyError, PathPolicy, ResolvedDirPath};
-pub use run_outcome::RunOutcome;
+pub use run_outcome::AipExecOutcome;
+pub use run_outcome::AipExecOutcome as RunOutcome;
 pub use running_context::{ContextAccessError, ContextRecoveryError, HandlerCallContext, RunningContext};
 
 // NOTE: for now, re-export one by one to tune the shape of this crate.
 pub use engine::*;
+pub use event::*;
 pub use lua_exts::*;
 pub use registry::*;
 

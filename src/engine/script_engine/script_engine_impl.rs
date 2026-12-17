@@ -1,13 +1,15 @@
 use super::error::{
 	EngineBuildError, EngineError, EngineResult, EngineStartError, RunningEngineContextError, RunningEngineFinishError,
 };
+use super::exec_handle::{AipExecHandle, ExecQueue};
 use super::lua_runtime_policy::LuaRuntimePolicy;
 use crate::engine::LuaEngine;
 use crate::modules::DirContext;
 use crate::running_context::RunningContextHandle;
-use crate::{AipRegistry, HandlerCallContext, RunOutcome, RunningContext};
+use crate::{AipExecOutcome, AipExecTx, AipRegistry, HandlerCallContext, RunningContext};
 use mlua::{Lua, LuaOptions, StdLib};
 use std::sync::Arc;
+use tokio::sync::Mutex;
 
 pub type NativeFunctionInstaller = Arc<dyn Fn(&Lua) -> mlua::Result<()> + Send + Sync>;
 
@@ -35,7 +37,12 @@ pub struct ScriptEngineBuilder {
 }
 
 pub struct RunningEngine {
-	pub(crate) engine: LuaEngine,
+	session: Arc<Mutex<Option<RunningSession>>>,
+	queue: ExecQueue,
+}
+
+pub(in crate::engine) struct RunningSession {
+	pub(in crate::engine) engine: LuaEngine,
 	context: RunningContextHandle,
 }
 
@@ -88,10 +95,31 @@ impl ScriptEngine {
 	}
 
 	pub fn start(&self) -> EngineResult<RunningEngine> {
-		let context_handle = RunningContextHandle::new_empty();
-		let call_context = HandlerCallContext::new(context_handle.clone());
+		Ok(RunningEngine {
+			session: Arc::new(Mutex::new(Some(self.start_session()?))),
+			queue: ExecQueue::default(),
+		})
+	}
 
-		match self.create_running_engine(call_context, context_handle) {
+	/// Submits an isolated script execution to the current Tokio runtime.
+	///
+	/// The handle is returned before setup or script execution finishes. If no Tokio runtime
+	/// is active, the handle reports [`super::AipExecError::RuntimeUnavailable`] on completion.
+	pub fn exec(&self, script: impl Into<String>, context: RunningContext) -> AipExecHandle {
+		let engine = self.clone();
+		let script = script.into();
+		AipExecHandle::spawn(
+			context,
+			async move |context| engine.start_session()?.exec(&script, context).await,
+			None,
+		)
+	}
+
+	pub(in crate::engine) fn start_session(&self) -> EngineResult<RunningSession> {
+		let context_handle = RunningContextHandle::new_empty();
+		let call_context = HandlerCallContext::new(context_handle.clone()).with_script_engine(self.clone());
+
+		match self.create_running_session(call_context, context_handle) {
 			Ok(engine) => Ok(engine),
 			Err(setup_source) => Err(EngineStartError::Setup {
 				source: Box::new(crate::Error::Engine(setup_source)),
@@ -100,17 +128,26 @@ impl ScriptEngine {
 		}
 	}
 
-	pub async fn exec(&self, script: &str, context: RunningContext) -> EngineResult<RunOutcome<serde_json::Value>> {
-		let mut running = self.start()?;
-		let outcome = running.exec(script, context).await?;
-		Ok(outcome)
-	}
-
-	fn create_running_engine(
+	fn create_running_session(
 		&self,
 		call_context: HandlerCallContext,
 		context: RunningContextHandle,
-	) -> EngineResult<RunningEngine> {
+	) -> EngineResult<RunningSession> {
+		let engine = self.create_lua_engine(call_context)?;
+		Ok(RunningSession { engine, context })
+	}
+
+	pub(crate) async fn exec_batch_item(
+		&self,
+		call_context: HandlerCallContext,
+		script: &str,
+		params: serde_json::Value,
+	) -> crate::Result<serde_json::Value> {
+		let engine = self.create_lua_engine(call_context).map_err(crate::Error::Engine)?;
+		engine.exec_main(script, params).await
+	}
+
+	fn create_lua_engine(&self, call_context: HandlerCallContext) -> EngineResult<LuaEngine> {
 		let lua = create_restricted_lua(&self.inner.lua_policy)?;
 		let mut engine = LuaEngine {
 			lua,
@@ -122,7 +159,7 @@ impl ScriptEngine {
 			.map_err(|e| EngineError::Custom(e.to_string()))?;
 		self.inner.native_functions.install(engine.lua())?;
 
-		Ok(RunningEngine { engine, context })
+		Ok(engine)
 	}
 }
 
@@ -155,12 +192,37 @@ impl ScriptEngineBuilder {
 	}
 }
 
+/// Task submission.
 impl RunningEngine {
-	pub async fn exec(
-		&mut self,
-		script: &str,
-		mut context: RunningContext,
-	) -> EngineResult<RunOutcome<serde_json::Value>> {
+	/// Submits a script to this session on the current Tokio runtime.
+	///
+	/// Submissions execute in call order and share Lua state. Dropping a completion
+	/// handle does not cancel the script. If a worker is aborted or panics while
+	/// executing in this session, subsequent submissions fail instead of reusing its Lua state.
+	/// If no Tokio runtime is active, the returned handle reports a runtime error.
+	pub fn exec(&mut self, script: impl Into<String>, context: RunningContext) -> AipExecHandle {
+		let session = Arc::clone(&self.session);
+		let script = script.into();
+		AipExecHandle::spawn(
+			context,
+			async move |context| {
+				// The worker owns the VM while executing. Only a successful context handoff returns it to the queue.
+				let mut running = session.lock().await.take().ok_or("Lua session is no longer available")?;
+				let outcome = running.exec(&script, context).await?;
+				*session.lock().await = Some(running);
+				Ok(outcome)
+			},
+			Some(&mut self.queue),
+		)
+	}
+}
+
+/// Session execution.
+impl RunningSession {
+	async fn exec(&mut self, script: &str, mut context: RunningContext) -> EngineResult<AipExecOutcome> {
+		// Until lifecycle emission is wired in, release the exec sender without exposing it to handlers.
+		// The exec owner now extracts the sender before handing over the context.
+		debug_assert!(context.get::<AipExecTx>().is_none());
 		if context.get::<DirContext>().is_none() {
 			context.insert(DirContext::default());
 		}
@@ -180,7 +242,7 @@ impl RunningEngine {
 			}
 		};
 
-		Ok(RunOutcome::new(result, context))
+		Ok(AipExecOutcome::new(result, context))
 	}
 }
 
@@ -243,227 +305,7 @@ fn create_restricted_lua(policy: &LuaRuntimePolicy) -> mlua::Result<Lua> {
 // region:    --- Tests
 
 #[cfg(test)]
-mod tests {
-	type Result<T> = core::result::Result<T, Box<dyn std::error::Error>>;
-
-	use super::*;
-	use crate::AipRegistryBuilder;
-	use crate::impl_lua_serde_traits;
-	use crate::registry::{HandlerError, HandlerResult};
-	use schemars::JsonSchema;
-	use serde::{Deserialize, Serialize};
-
-	#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-	struct TestParams {
-		data: String,
-	}
-
-	#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-	struct TestResponse {
-		data: String,
-	}
-
-	impl_lua_serde_traits!(TestParams);
-	impl_lua_serde_traits!(TestResponse);
-
-	impl crate::AipParams for TestParams {}
-	impl crate::AipOutput for TestResponse {}
-
-	#[tokio::test]
-	async fn test_script_engine_exec_uses_fresh_lua_state() -> Result<()> {
-		// -- Setup & Fixtures
-		let engine = ScriptEngine::builder().with_registry(AipRegistry::from_empty()).build()?;
-
-		// -- Exec
-		let first = engine.exec("leaked_value = 42; return true", RunningContext::default()).await?;
-		let second = engine.exec("return leaked_value == nil", RunningContext::default()).await?;
-
-		// -- Check
-		assert_eq!(first.result?, serde_json::Value::Bool(true));
-		assert_eq!(second.result?, serde_json::Value::Bool(true));
-
-		Ok(())
-	}
-
-	#[tokio::test]
-	async fn test_running_engine_exec_hands_off_context_between_calls() -> Result<()> {
-		// -- Setup & Fixtures
-		let registry = AipRegistryBuilder::default()
-			.register_sync("aip.test.context", test_context_mutation_handler)?
-			.build();
-		let engine = ScriptEngine::builder().with_registry(registry).build()?;
-		let mut running = engine.start()?;
-		let mut context = RunningContext::default();
-		context.insert::<u32>(0);
-
-		// -- Exec
-		let first = running.exec("return aip.test.context({data='first'})", context).await?;
-		let (first_result, first_context) = first.into_parts();
-		let first_value = first_result?;
-		let first_data = first_value
-			.get("data")
-			.and_then(serde_json::Value::as_str)
-			.ok_or("Expected first handler output")?;
-		let second = running.exec("return aip.test.context({data='second'})", first_context).await?;
-		let (second_result, second_context) = second.into_parts();
-		let second_value = second_result?;
-		let second_data = second_value
-			.get("data")
-			.and_then(serde_json::Value::as_str)
-			.ok_or("Expected second handler output")?;
-
-		// -- Check
-		assert_eq!(first_data, "1");
-		assert_eq!(second_data, "2");
-		assert_eq!(second_context.get::<u32>(), Some(&2));
-
-		Ok(())
-	}
-
-	#[tokio::test]
-	async fn test_running_engine_exec_preserves_lua_state() -> Result<()> {
-		// -- Setup & Fixtures
-		let engine = ScriptEngine::builder().with_registry(AipRegistry::from_empty()).build()?;
-		let mut running = engine.start()?;
-
-		// -- Exec
-		let first = running
-			.exec("session_value = 41; return session_value", RunningContext::default())
-			.await?;
-		let first_context = first.context;
-		let first_result = first.result?;
-		let second = running.exec("return session_value + 1", first_context).await?;
-		let second_result = second.result?;
-
-		// -- Check
-		assert_eq!(first_result, serde_json::Value::from(41));
-		assert_eq!(second_result, serde_json::Value::from(42));
-
-		Ok(())
-	}
-
-	#[tokio::test]
-	async fn test_script_engine_exec_returns_context_after_script_error() -> Result<()> {
-		// -- Setup & Fixtures
-		let engine = ScriptEngine::builder().with_registry(AipRegistry::from_empty()).build()?;
-		let mut context = RunningContext::default();
-		context.insert::<u32>(42);
-
-		// -- Exec
-		let outcome = engine.exec("this is not valid Lua", context).await?;
-
-		// -- Check
-		assert!(outcome.result.is_err());
-		assert_eq!(outcome.context.get::<u32>(), Some(&42));
-
-		Ok(())
-	}
-
-	#[tokio::test]
-	async fn test_running_engine_exec_continues_after_script_error() -> Result<()> {
-		// -- Setup & Fixtures
-		let engine = ScriptEngine::builder().with_registry(AipRegistry::from_empty()).build()?;
-		let mut running = engine.start()?;
-		let mut context = RunningContext::default();
-		context.insert::<u32>(42);
-
-		// -- Exec
-		let failed = running.exec("this is not valid Lua", context).await?;
-		let (failed_result, recovered_context) = failed.into_parts();
-		let next = running.exec("return true", recovered_context).await?;
-
-		// -- Check
-		assert!(failed_result.is_err());
-		assert_eq!(next.result?, serde_json::Value::Bool(true));
-		assert_eq!(next.context.get::<u32>(), Some(&42));
-
-		Ok(())
-	}
-
-	#[test]
-	fn test_script_engine_start_returns_context_after_setup_error() -> Result<()> {
-		Ok(())
-	}
-
-	fn test_context_mutation_handler(
-		call: crate::HandlerCallContext,
-		_params: TestParams,
-	) -> HandlerResult<TestResponse> {
-		let value = call
-			.with_mut::<u32, _>(|counter| {
-				*counter += 1;
-				*counter
-			})
-			.map_err(|error| HandlerError::custom(error.to_string()))?;
-
-		Ok(TestResponse {
-			data: value.to_string(),
-		})
-	}
-
-	#[test]
-	fn test_script_engine_build_rejects_missing_registry() -> Result<()> {
-		// -- Setup & Fixtures
-		let builder = ScriptEngine::builder();
-
-		// -- Exec
-		let error = builder.build().err().ok_or("Should reject a gengine without a registry")?;
-
-		// -- Check
-		assert!(matches!(error, EngineError::Build(EngineBuildError::MissingRegistry)));
-
-		Ok(())
-	}
-
-	#[tokio::test]
-	async fn test_running_engine_exec_seeds_default_dir_context() -> Result<()> {
-		// -- Setup & Fixtures
-		let engine = ScriptEngine::builder().with_registry(AipRegistry::from_empty()).build()?;
-		let mut running = engine.start()?;
-		let context = RunningContext::default();
-
-		// -- Exec
-		let outcome = running.exec("return true", context).await?;
-
-		// -- Check
-		assert!(outcome.context.get::<DirContext>().is_some());
-
-		Ok(())
-	}
-
-	#[test]
-	fn test_script_engine_captured_state_is_send_sync() -> Result<()> {
-		// -- Setup & Fixtures
-		fn assert_send_sync<T: Send + Sync + 'static>() {}
-		fn assert_send<T: Send + 'static>() {}
-
-		// -- Exec & Check
-		assert_send_sync::<RunningContext>();
-		assert_send_sync::<HandlerCallContext>();
-		assert_send_sync::<DirContext>();
-		assert_send_sync::<crate::AiContext>();
-		assert_send_sync::<AipRegistry>();
-		assert_send_sync::<NativeFunctionSet>();
-		assert_send_sync::<ScriptEngine>();
-		assert_send::<RunningEngine>();
-
-		Ok(())
-	}
-
-	#[test]
-	fn test_script_engine_exec_future_is_send() -> Result<()> {
-		// -- Setup & Fixtures
-		fn assert_send<T: Send>(_: &T) {}
-		let engine = ScriptEngine::builder().with_registry(AipRegistry::from_empty()).build()?;
-
-		// -- Exec
-		let fut = engine.exec("return 1", RunningContext::default());
-
-		// -- Check
-		assert_send(&fut);
-
-		Ok(())
-	}
-}
+#[path = "script_engine_impl_tests.rs"]
+mod tests;
 
 // endregion: --- Tests
