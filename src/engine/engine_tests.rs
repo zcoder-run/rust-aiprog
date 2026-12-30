@@ -581,3 +581,84 @@ async fn test_engine_exec_root_events_disconnected_receiver() -> Result<()> {
 	assert!(outcome.context.get::<crate::AipExecTx>().is_none());
 	Ok(())
 }
+
+#[tokio::test]
+async fn test_engine_exec_add_run_logs_uses_current_run() -> Result<()> {
+	// -- Setup & Fixtures
+	use crate::{AipExecEvent, AipRunLogEntry, new_exec_channel};
+
+	let registry = AipRegistryBuilder::default()
+		.add_module(crate::modules::RunModule)?
+		.register_async(
+			"aip.test.log",
+			async |call: crate::HandlerCallContext, params: TestParams| -> HandlerResult<TestResponse> {
+				call.add_run_logs(vec![
+					AipRunLogEntry {
+						msg: Some(params.data.clone()),
+						..Default::default()
+					},
+					AipRunLogEntry {
+						msg: Some("second".to_owned()),
+						..Default::default()
+					},
+				])
+				.await?;
+				Ok(TestResponse { data: params.data })
+			},
+		)?
+		.build();
+	let engine = ScriptEngine::builder().with_registry(registry).build()?;
+	let (tx, mut rx) = new_exec_channel();
+
+	// -- Exec
+	let handle = engine.exec(
+		r#"
+		aip.test.log({ data = "root" })
+		return aip.run.exec_batch({
+			script = [[function main(params) return aip.test.log(params) end]],
+			items = {{ data = "item" }},
+		})
+		"#,
+		RunningContext::default().with_exec_tx(tx),
+	);
+	let (outcome, events) = tokio::join!(handle.wait(), async {
+		let mut events = Vec::new();
+		while let Some(event) = rx.recv().await {
+			events.push(event);
+		}
+		events
+	});
+
+	// -- Check
+	assert_eq!(outcome?.result?["succeeded"], 1);
+	let [
+		AipExecEvent::RunCreated(root),
+		AipExecEvent::RunLogsAdded(root_logs),
+		AipExecEvent::RunCreated(_),
+		AipExecEvent::RunsCreated(items),
+		AipExecEvent::RunUpdated(item_started),
+		AipExecEvent::RunLogsAdded(item_logs),
+		AipExecEvent::RunUpdated(item_done),
+		AipExecEvent::RunUpdated(_),
+		AipExecEvent::RunUpdated(root_done),
+	] = events.as_slice()
+	else {
+		return Err(format!("Unexpected events: {events:?}").into());
+	};
+	let item = items.first().ok_or("Should create a batch item")?;
+	assert_eq!(item_started.id, item.id);
+	assert_eq!(item_done.id, item.id);
+	assert_eq!(root_done.id, root.id);
+	for (logs, run_id, first_msg) in [(root_logs, root.id, "root"), (item_logs, item.id, "item")] {
+		let [first, second] = logs.as_slice() else {
+			return Err("Should emit two logs in one batch".into());
+		};
+		assert_eq!(first.msg.as_deref(), Some(first_msg));
+		assert_eq!(second.msg.as_deref(), Some("second"));
+		for log in [first, second] {
+			assert_eq!(log.run_id, run_id);
+			assert_eq!(log.id.get_version_num(), 7);
+		}
+	}
+	Ok(())
+}

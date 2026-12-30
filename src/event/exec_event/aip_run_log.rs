@@ -32,3 +32,15 @@ pub struct AipRunLog {
     /// Event time in epoch microseconds.
     pub ts_us: i64,
 }
+
+/// Fields supplied by a handler for an append-only run log.
+///
+/// [`crate::HandlerCallContext::add_run_logs`] supplies the log ID, run ID, and timestamp.
+#[derive(Debug, Default)]
+pub struct AipRunLogEntry {
+    pub kind: Option<String>,
+    pub key: Option<String>,
+    pub status: Option<String>,
+    pub msg: Option<String>,
+    pub data: Option<Arc<Value>>,
+}

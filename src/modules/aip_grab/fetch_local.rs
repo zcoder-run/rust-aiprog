@@ -1,7 +1,7 @@
 use super::fetch_types::{
 	AipGrabFetchOptions, AipGrabFetchOutput, params_table, project_fetch_result, required_string,
 };
-use super::grab_run::{FetchReporter, report_fetch};
+use super::grab_run::{report_destination, report_fetch};
 use crate::modules::{DirContext, DirPolicyError};
 use crate::registry::{HandlerError, HandlerResult};
 use crate::{AipFromLua, AipParams, HandlerCallContext, LuaExt};
@@ -45,7 +45,7 @@ pub(crate) async fn aip_grab_fetch_local_handler(
 	call_ctx: HandlerCallContext,
 	params: AipGrabFetchLocalParams,
 ) -> HandlerResult<AipGrabFetchOutput> {
-	report_fetch(&call_ctx, |reporter| fetch_local(&call_ctx, params, reporter)).await
+	report_fetch(&call_ctx, |report_ctx| fetch_local(&call_ctx, params, report_ctx)).await
 }
 
 // region:    --- Support
@@ -53,7 +53,7 @@ pub(crate) async fn aip_grab_fetch_local_handler(
 async fn fetch_local(
 	call_ctx: &HandlerCallContext,
 	params: AipGrabFetchLocalParams,
-	reporter: Option<FetchReporter>,
+	report_ctx: Option<HandlerCallContext>,
 ) -> HandlerResult<AipGrabFetchOutput> {
 	let (source, dest_dir, source_is_symlink) = call_ctx
 		.with::<DirContext, _>(|dir| {
@@ -81,8 +81,8 @@ async fn fetch_local(
 		})?
 		.map_err(|error| HandlerError::custom(format!("[PATH_POLICY_DENIED] {error}")))?;
 
-	if let Some(reporter) = &reporter {
-		reporter.set_destination(dest_dir.as_str().to_owned()).await;
+	if let Some(report_ctx) = &report_ctx {
+		report_destination(report_ctx, dest_dir.as_str()).await;
 	}
 
 	if source_is_symlink {
@@ -93,11 +93,9 @@ async fn fetch_local(
 
 	let fetch_params =
 		grabr::FetchLocalParams::new(source, dest_dir.clone()).with_options(params.options.into_grabr_options());
-	let result = match reporter {
-		Some(reporter) => reporter.fetch_with_events(|tx| grabr::fetch_local(fetch_params, tx)).await,
-		None => grabr::fetch_local(fetch_params, None).await,
-	}
-	.map_err(|_| HandlerError::custom("[GRAB_FETCH_FAILED] Local fetch failed"))?;
+	let result = grabr::fetch_local(fetch_params, None)
+		.await
+		.map_err(|_| HandlerError::custom("[GRAB_FETCH_FAILED] Local fetch failed"))?;
 
 	Ok(project_fetch_result(result, dest_dir))
 }

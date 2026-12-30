@@ -1,5 +1,5 @@
 use super::fetch_types::{AipGrabFetchOptions, AipGrabFetchOutput, params_table, required_string};
-use super::grab_run::{FetchReporter, report_fetch};
+use super::grab_run::{report_destination, report_fetch};
 use crate::modules::{DirContext, DirPolicyError};
 use crate::registry::{HandlerError, HandlerResult};
 use crate::{AipFromLua, AipParams, HandlerCallContext, LuaExt};
@@ -86,7 +86,7 @@ pub(crate) async fn aip_grab_fetch_web_handler(
 	call_ctx: HandlerCallContext,
 	params: AipGrabFetchWebParams,
 ) -> HandlerResult<AipGrabFetchOutput> {
-	report_fetch(&call_ctx, |reporter| fetch_web(&call_ctx, params, reporter)).await
+	report_fetch(&call_ctx, |report_ctx| fetch_web(&call_ctx, params, report_ctx)).await
 }
 
 // region:    --- Support
@@ -94,7 +94,7 @@ pub(crate) async fn aip_grab_fetch_web_handler(
 async fn fetch_web(
 	call_ctx: &HandlerCallContext,
 	params: AipGrabFetchWebParams,
-	reporter: Option<FetchReporter>,
+	report_ctx: Option<HandlerCallContext>,
 ) -> HandlerResult<AipGrabFetchOutput> {
 	let dest_dir = call_ctx
 		.with::<DirContext, _>(|dir| {
@@ -103,8 +103,8 @@ async fn fetch_web(
 		})?
 		.map_err(|error| HandlerError::custom(format!("[PATH_POLICY_DENIED] {error}")))?;
 
-	if let Some(reporter) = &reporter {
-		reporter.set_destination(dest_dir.as_str().to_owned()).await;
+	if let Some(report_ctx) = &report_ctx {
+		report_destination(report_ctx, dest_dir.as_str()).await;
 	}
 
 	let mut fetch_params =
@@ -119,11 +119,9 @@ async fn fetch_web(
 		fetch_params = fetch_params.with_throttle_ms(throttle_ms);
 	}
 
-	let result = match reporter {
-		Some(reporter) => reporter.fetch_with_events(|tx| grabr::fetch_web(fetch_params, tx)).await,
-		None => grabr::fetch_web(fetch_params, None).await,
-	}
-	.map_err(|_| HandlerError::custom("[GRAB_FETCH_FAILED] Web fetch failed"))?;
+	let result = grabr::fetch_web(fetch_params, None)
+		.await
+		.map_err(|_| HandlerError::custom("[GRAB_FETCH_FAILED] Web fetch failed"))?;
 
 	Ok(super::fetch_types::project_fetch_result(result, dest_dir))
 }

@@ -7,6 +7,8 @@ use std::sync::{Arc, Weak};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+pub(crate) use crate::AipRunLogEntry as RunLogEntry;
+
 /// Owns lifecycle delivery independently of the script task.
 pub(crate) struct ExecLifecycle {
 	root: AipRun,
@@ -28,17 +30,6 @@ pub(crate) struct RunGuard {
 
 /// A created batch item that is not tracked for terminal cleanup until it starts.
 pub(crate) struct PendingRun(AipRun);
-
-/// Log fields supplied by a producer. The run scope supplies identity and time.
-#[derive(Default)]
-#[allow(dead_code, reason = "Available for internal run log producers")]
-pub(crate) struct RunLogEntry {
-	pub(crate) kind: Option<String>,
-	pub(crate) key: Option<String>,
-	pub(crate) status: Option<String>,
-	pub(crate) msg: Option<String>,
-	pub(crate) data: Option<Arc<Value>>,
-}
 
 /// Creation and terminal delivery.
 impl ExecLifecycle {
@@ -229,7 +220,6 @@ impl RunScope {
 
 	/// Sends one batch in input order. Delivery is serialized with run closure,
 	/// so a terminal snapshot cannot overtake an accepted batch.
-	#[allow(dead_code, reason = "Available for internal run log producers")]
 	pub(crate) async fn add_logs(&self, entries: Vec<RunLogEntry>) {
 		if entries.is_empty() {
 			return;

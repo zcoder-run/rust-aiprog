@@ -120,6 +120,14 @@ Both `exec` methods submit work to the current Tokio runtime and immediately ret
 
 Use `handle.wait().await` or `handle.into_completed_rx().recv().await` for the typed completion result. Dropping either handle does not cancel execution. Without an active Tokio runtime, completion reports `AipExecError::RuntimeUnavailable`. Awaiting the handle directly remains supported for existing callers and returns `EngineError` on lifecycle or task failure.
 
+### Grab child-run events
+
+With exec reporting enabled, `aip.grab.fetch_local` and `aip.grab.fetch_web` report under a `grab` child run on the same exec stream. They start with an `info` pin and a `progress` pin set to `0` to indicate an active fetch. Once the destination passes path policy, the `info` pin shows the resolved destination.
+
+On success, Grab emits `grab.fetch` logs in Lua result order, in batches of up to 128, using the same file outcomes and credential-free source identity as the result. It deletes the `progress` pin, updates `info` with the source and final processed count, and closes the child run successfully. Empty results emit no file logs. Conflicts are logged as failed file outcomes but do not fail the child run.
+
+On failure, Grab emits no file logs, deletes the `progress` pin, sets the caller-facing `error` pin, and closes the child run as failed. Grab does not subscribe to Grabr events or replay per-file progress. A missing or disconnected exec receiver does not change the fetch result.
+
 ## Registry architecture
 
 `AipRegistry` is an immutable, cloneable collection of reusable handler definitions. It shares definitions through `Arc<HandlerDefinition>` values rather than rebuilding schemas and handler factories for each run.

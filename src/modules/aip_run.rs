@@ -1,11 +1,10 @@
 use crate::modules::aip_run_batch;
 use crate::registry::{HandlerError, HandlerResult};
-use crate::{AipIntoLua, AipModule, AipOutput, AipParams, AipPinSet, AipRegistryBuilder, HandlerCallContext};
+use crate::{AipIntoLua, AipModule, AipOutput, AipParams, AipRegistryBuilder, HandlerCallContext};
 use aiprog_macros::{aip_handler, register_handler};
 use mlua::{Lua, Value};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RunModule;
@@ -80,19 +79,8 @@ async fn aip_run_pin_handler(call: HandlerCallContext, params: AipRunPinParams) 
 		(_, Some(value)) => Some(serde_json::to_string(&value).map_err(HandlerError::custom_from_err)?.into()),
 	};
 
-	if let Some(scope) = call.run_scope()? {
-		scope
-			.set_pin(AipPinSet {
-				id: Uuid::now_v7(),
-				run_id: scope.id(),
-				name: params.name,
-				label: params.label,
-				ord: params.ord,
-				kind: params.kind,
-				content,
-			})
-			.await;
-	}
+	call.set_run_pin(params.name, params.label, params.ord, params.kind, content)
+		.await?;
 
 	Ok(AipRunPinOutput)
 }

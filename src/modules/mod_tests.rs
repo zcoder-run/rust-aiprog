@@ -339,10 +339,7 @@ async fn test_modules_grab_emits_fetch_run_events() -> Result<()> {
 		AipExecEvent::PinSet(web_info_initial),
 		AipExecEvent::PinSet(web_progress_initial),
 		AipExecEvent::PinSet(web_info_resolved),
-		AipExecEvent::PinSet(web_info_source),
 		AipExecEvent::RunLogsAdded(web_logs),
-		AipExecEvent::PinSet(web_progress_first),
-		AipExecEvent::PinSet(web_progress_second),
 		AipExecEvent::PinDelete(web_progress_delete),
 		AipExecEvent::PinSet(web_info_final),
 		AipExecEvent::RunUpdated(web_done),
@@ -350,9 +347,7 @@ async fn test_modules_grab_emits_fetch_run_events() -> Result<()> {
 		AipExecEvent::PinSet(local_info_initial),
 		AipExecEvent::PinSet(local_progress_initial),
 		AipExecEvent::PinSet(local_info_resolved),
-		AipExecEvent::PinSet(local_info_source),
 		AipExecEvent::RunLogsAdded(local_logs),
-		AipExecEvent::PinSet(local_progress),
 		AipExecEvent::PinDelete(local_progress_delete),
 		AipExecEvent::PinSet(local_info_final),
 		AipExecEvent::RunUpdated(local_done),
@@ -394,8 +389,6 @@ async fn test_modules_grab_emits_fetch_run_events() -> Result<()> {
 		info_initial,
 		progress_initial,
 		info_resolved,
-		info_source,
-		progress_values,
 		progress_delete,
 		info_final,
 		done,
@@ -408,8 +401,6 @@ async fn test_modules_grab_emits_fetch_run_events() -> Result<()> {
 			web_info_initial,
 			web_progress_initial,
 			web_info_resolved,
-			web_info_source,
-			[web_progress_first, web_progress_second].as_slice(),
 			web_progress_delete,
 			web_info_final,
 			web_done,
@@ -422,8 +413,6 @@ async fn test_modules_grab_emits_fetch_run_events() -> Result<()> {
 			local_info_initial,
 			local_progress_initial,
 			local_info_resolved,
-			local_info_source,
-			[local_progress].as_slice(),
 			local_progress_delete,
 			local_info_final,
 			local_done,
@@ -463,17 +452,6 @@ async fn test_modules_grab_emits_fetch_run_events() -> Result<()> {
 			None,
 			&format!("source: `pending`\ndest: `{dest}`"),
 		);
-		assert_pin(
-			info_source,
-			started.id,
-			"info",
-			None,
-			None,
-			&format!("source: `{source}`\ndest: `{dest}`"),
-		);
-		for (index, pin) in progress_values.iter().enumerate() {
-			assert_pin(pin, started.id, "progress", None, None, &(index + 1).to_string());
-		}
 		assert_eq!(progress_delete.run_id, started.id);
 		assert_eq!(progress_delete.name, "progress");
 		assert_pin(
@@ -610,7 +588,7 @@ async fn test_modules_grab_conflicts_and_empty_results_keep_runs_successful() ->
 			})
 			.collect::<Vec<_>>()
 	};
-	assert_eq!(progress_values(conflict_run.id), ["0", "1"].map(str::to_owned));
+	assert_eq!(progress_values(conflict_run.id), ["0"].map(str::to_owned));
 	assert_eq!(progress_values(empty_run.id), ["0"].map(str::to_owned));
 
 	let logs = events

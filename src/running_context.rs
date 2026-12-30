@@ -1,5 +1,5 @@
 use crate::event::exec_lifecycle::RunScope;
-use crate::{AipExecTx, ScriptEngine};
+use crate::{AipExecTx, AipPinSet, AipRunLogEntry, ScriptEngine};
 use core::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
@@ -88,6 +88,50 @@ impl HandlerCallContext {
 	/// Returns the current run ID, or `None` when invoked outside a tracked execution.
 	pub fn current_run_id(&self) -> core::result::Result<Option<Uuid>, ContextAccessError> {
 		Ok(self.run_scope()?.as_ref().map(RunScope::id))
+	}
+
+	/// Appends one batch of logs to the current run in input order.
+	///
+	/// Waits asynchronously if the event queue is full. An empty batch, an
+	/// inactive run, or a missing or disconnected receiver is a no-op.
+	pub async fn add_run_logs(&self, entries: Vec<AipRunLogEntry>) -> core::result::Result<(), ContextAccessError> {
+		if !entries.is_empty()
+			&& let Some(scope) = self.reporting_scope()?
+		{
+			scope.add_logs(entries).await;
+		}
+		Ok(())
+	}
+
+	pub(crate) async fn set_run_pin(
+		&self,
+		name: String,
+		label: Option<String>,
+		ord: Option<f64>,
+		kind: Option<String>,
+		content: Option<Arc<str>>,
+	) -> core::result::Result<(), ContextAccessError> {
+		if let Some(scope) = self.reporting_scope()? {
+			scope
+				.set_pin(AipPinSet {
+					id: Uuid::now_v7(),
+					run_id: scope.id(),
+					name,
+					label,
+					ord,
+					kind,
+					content,
+				})
+				.await;
+		}
+		Ok(())
+	}
+
+	fn reporting_scope(&self) -> core::result::Result<Option<RunScope>, ContextAccessError> {
+		match self.run_scope() {
+			Err(ContextAccessError::ContextUnavailable) => Ok(None),
+			result => result,
+		}
 	}
 
 	pub(crate) fn run_scope(&self) -> core::result::Result<Option<RunScope>, ContextAccessError> {
