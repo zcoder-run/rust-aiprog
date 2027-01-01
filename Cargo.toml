@@ -49,9 +49,9 @@ aiprog-macros = { path = "crates/aiprog-macros" }
 tokio = { version = "1", features = ["full"] }
 crossfire = "3.1.12"
 # -- AI & ZCoder utils
-genai = { version = "0.7.0" }
-markex = { version = "0.3.0" }
-refinr = { version = "0.0.4" }
+genai = { version = "0.8.0-alpha.2" }
+# markex = { version = "0.3.0" }
+# refinr = { version = "0.0.4" }
 grabr = { git = "https://github.com/zcoder-run/rust-grabr"}
 # -- Json & Data Formats
 serde = { version = "1", features = ["derive"] }

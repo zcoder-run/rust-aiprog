@@ -7,7 +7,6 @@ mod aip_grab;
 mod aip_html;
 mod aip_json;
 pub mod aip_md;
-mod aip_refiner;
 mod aip_run;
 mod aip_run_batch;
 pub mod aip_text;
@@ -21,7 +20,6 @@ pub use aip_grab::GrabModule;
 pub use aip_html::HtmlModule;
 pub use aip_json::JsonModule;
 pub use aip_md::MdModule;
-pub use aip_refiner::RefinrModule;
 pub use aip_run::RunModule;
 pub use aip_text::TextModule;
 pub use aip_time::TimeModule;
@@ -38,7 +36,6 @@ pub use aip_web::WebModule;
 pub fn init_registry() -> crate::Result<AipRegistry> {
 	Ok(AipRegistryBuilder::default()
 		.add_module(JsonModule)?
-		.add_module(RefinrModule)?
 		.add_module(WebModule)?
 		.add_module(FileModule)?
 		.add_module(HtmlModule)?
